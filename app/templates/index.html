@@ -1,0 +1,125 @@
+{% extends "base.html" %}
+
+{% block title %}Dashboard - {{ comparison_name }}{% endblock %}
+
+{% block content %}
+<h1>{{ comparison_name }}</h1>
+<p class="subtitle">{{ label1 }} vs {{ label2 }}</p>
+
+<div class="summary-grid">
+    <div class="summary-card">
+        <h3>Routes</h3>
+        <div class="stats">
+            <div class="stat added">
+                <span class="number">{{ summary.routes_added }}</span>
+                <span class="label">Added</span>
+            </div>
+            <div class="stat removed">
+                <span class="number">{{ summary.routes_removed }}</span>
+                <span class="label">Removed</span>
+            </div>
+            <div class="stat modified">
+                <span class="number">{{ summary.routes_modified }}</span>
+                <span class="label">Modified</span>
+            </div>
+            <div class="stat unchanged">
+                <span class="number">{{ summary.routes_unchanged }}</span>
+                <span class="label">Unchanged</span>
+            </div>
+        </div>
+    </div>
+
+    <div class="summary-card">
+        <h3>Stops</h3>
+        <div class="stats">
+            <div class="stat added">
+                <span class="number">{{ summary.stops_added }}</span>
+                <span class="label">Added</span>
+            </div>
+            <div class="stat removed">
+                <span class="number">{{ summary.stops_removed }}</span>
+                <span class="label">Removed</span>
+            </div>
+            <div class="stat modified">
+                <span class="number">{{ summary.stops_relocated }}</span>
+                <span class="label">Relocated</span>
+            </div>
+            <div class="stat unchanged">
+                <span class="number">{{ summary.stops_renamed }}</span>
+                <span class="label">Renamed</span>
+            </div>
+        </div>
+    </div>
+
+    <div class="summary-card">
+        <h3>Trips</h3>
+        <div class="stats trips-stats">
+            <div class="stat">
+                <span class="number">{{ "{:,}".format(summary.total_trips_2024) }}</span>
+                <span class="label">{{ label1 }} Total</span>
+            </div>
+            <div class="stat">
+                <span class="number">{{ "{:,}".format(summary.total_trips_2025) }}</span>
+                <span class="label">{{ label2 }} Total</span>
+            </div>
+            <div class="stat {% if summary.total_trips_2025 > summary.total_trips_2024 %}added{% else %}removed{% endif %}">
+                {% set trip_change = summary.total_trips_2025 - summary.total_trips_2024 %}
+                {% set trip_pct = ((trip_change / summary.total_trips_2024) * 100) if summary.total_trips_2024 > 0 else 0 %}
+                <span class="number">{% if trip_change > 0 %}+{% endif %}{{ "{:.1f}".format(trip_pct) }}%</span>
+                <span class="label">Change</span>
+            </div>
+        </div>
+    </div>
+</div>
+
+<div class="route-selector-section">
+    <h2>View Route Details</h2>
+    <div class="route-selector">
+        <label for="route-select">Select a route:</label>
+        <select id="route-select">
+            <option value="">-- Select Route --</option>
+            {% for route in routes %}
+            <option value="{{ route.route_id }}" data-status="{{ route.status }}">
+                {{ route.display_name }} {% if route.status != 'unchanged' %}({{ route.status }}){% endif %}
+            </option>
+            {% endfor %}
+        </select>
+        <button id="view-route-btn" disabled>View Details</button>
+    </div>
+</div>
+
+<div class="quick-links">
+    <h2>Quick Links</h2>
+    <div class="link-cards">
+        <a href="{{ url_for('comparison.routes_comparison') }}" class="link-card">
+            <h3>Routes Comparison</h3>
+            <p>View all route changes in a filterable table</p>
+        </a>
+        <a href="{{ url_for('comparison.stops_comparison') }}" class="link-card">
+            <h3>Stops Map</h3>
+            <p>View added, removed, and relocated stops on a map</p>
+        </a>
+    </div>
+</div>
+
+{% endblock %}
+
+{% block extra_js %}
+<script>
+document.addEventListener('DOMContentLoaded', function() {
+    const routeSelect = document.getElementById('route-select');
+    const viewBtn = document.getElementById('view-route-btn');
+
+    routeSelect.addEventListener('change', function() {
+        viewBtn.disabled = !this.value;
+    });
+
+    viewBtn.addEventListener('click', function() {
+        const routeId = routeSelect.value;
+        if (routeId) {
+            window.location.href = '/compare/route/' + encodeURIComponent(routeId);
+        }
+    });
+});
+</script>
+{% endblock %}

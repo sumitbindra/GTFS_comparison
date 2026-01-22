@@ -1,0 +1,122 @@
+{% extends "base.html" %}
+
+{% block title %}GTFS Feed Comparison - Home{% endblock %}
+
+{% block content %}
+<div class="landing-container">
+    <h1>GTFS Feed Comparison Tool</h1>
+    <p class="subtitle">Compare two GTFS feeds to identify changes in routes, stops, and trips</p>
+
+    <div class="landing-grid">
+        <!-- Create New Comparison Section -->
+        <div class="landing-section create-section">
+            <h2>Create New Comparison</h2>
+
+            <form id="upload-form" class="upload-form">
+                <div class="form-group">
+                    <label for="comparison-name">Comparison Name *</label>
+                    <input type="text" id="comparison-name" name="comparison_name"
+                           placeholder="e.g., 2024 vs 2025 Analysis" required
+                           maxlength="100">
+                </div>
+
+                <div class="file-uploads">
+                    <div class="file-upload-group">
+                        <label>First Feed (Before)</label>
+                        <div class="drop-zone" id="drop-zone-1">
+                            <input type="file" id="file1" name="file1" accept=".zip" required>
+                            <div class="drop-zone-prompt">
+                                <span class="drop-icon">+</span>
+                                <span>Drop GTFS zip file here or click to browse</span>
+                            </div>
+                            <div class="file-info" id="file-info-1"></div>
+                        </div>
+                        <div class="form-group label-input">
+                            <label for="label1">Label</label>
+                            <input type="text" id="label1" name="label1"
+                                   placeholder="Before" maxlength="50">
+                        </div>
+                    </div>
+
+                    <div class="file-upload-group">
+                        <label>Second Feed (After)</label>
+                        <div class="drop-zone" id="drop-zone-2">
+                            <input type="file" id="file2" name="file2" accept=".zip" required>
+                            <div class="drop-zone-prompt">
+                                <span class="drop-icon">+</span>
+                                <span>Drop GTFS zip file here or click to browse</span>
+                            </div>
+                            <div class="file-info" id="file-info-2"></div>
+                        </div>
+                        <div class="form-group label-input">
+                            <label for="label2">Label</label>
+                            <input type="text" id="label2" name="label2"
+                                   placeholder="After" maxlength="50">
+                        </div>
+                    </div>
+                </div>
+
+                <div class="form-actions">
+                    <button type="submit" id="submit-btn" class="btn btn-primary" disabled>
+                        Run Comparison
+                    </button>
+                </div>
+
+                <div id="upload-error" class="error-message"></div>
+            </form>
+        </div>
+
+        <!-- Existing Comparisons Section -->
+        <div class="landing-section existing-section">
+            <h2>Existing Comparisons</h2>
+
+            {% if comparisons %}
+            <div class="comparisons-list">
+                {% for comp in comparisons %}
+                <div class="comparison-item {% if comp.name == active_comparison %}active{% endif %}">
+                    <div class="comparison-info">
+                        <h3>{{ comp.name }}</h3>
+                        <span class="comparison-meta">
+                            {{ "%.1f"|format(comp.size / 1024 / 1024) }} MB
+                        </span>
+                    </div>
+                    <div class="comparison-actions">
+                        <button class="btn btn-small load-comparison-btn"
+                                data-name="{{ comp.name }}">
+                            {% if comp.name == active_comparison %}Active{% else %}Load{% endif %}
+                        </button>
+                        <button class="btn btn-small btn-danger delete-comparison-btn"
+                                data-name="{{ comp.name }}">
+                            Delete
+                        </button>
+                    </div>
+                </div>
+                {% endfor %}
+            </div>
+            {% else %}
+            <div class="no-comparisons">
+                <p>No saved comparisons yet.</p>
+                <p>Create a new comparison by uploading two GTFS feeds.</p>
+            </div>
+            {% endif %}
+        </div>
+    </div>
+</div>
+
+<!-- Delete Confirmation Modal -->
+<div id="delete-modal" class="modal">
+    <div class="modal-content">
+        <h3>Delete Comparison</h3>
+        <p>Are you sure you want to delete "<span id="delete-name"></span>"?</p>
+        <p class="warning">This action cannot be undone.</p>
+        <div class="modal-actions">
+            <button class="btn" id="cancel-delete">Cancel</button>
+            <button class="btn btn-danger" id="confirm-delete">Delete</button>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script src="{{ url_for('static', filename='js/upload.js') }}"></script>
+{% endblock %}

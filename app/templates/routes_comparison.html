@@ -1,0 +1,94 @@
+{% extends "base.html" %}
+
+{% block title %}Routes Comparison - {{ comparison_name }}{% endblock %}
+
+{% block content %}
+<h1>Routes Comparison</h1>
+<p class="subtitle">{{ label1 }} vs {{ label2 }}</p>
+
+<div class="filters">
+    <label for="status-filter">Filter by status:</label>
+    <select id="status-filter">
+        <option value="all">All Routes</option>
+        <option value="added">Added</option>
+        <option value="removed">Removed</option>
+        <option value="modified">Modified</option>
+        <option value="unchanged">Unchanged</option>
+    </select>
+
+    <label for="search-filter">Search:</label>
+    <input type="text" id="search-filter" placeholder="Search route name...">
+</div>
+
+<div class="table-container">
+    <table id="routes-table">
+        <thead>
+            <tr>
+                <th>Route ID</th>
+                <th>Name ({{ label1 }})</th>
+                <th>Name ({{ label2 }})</th>
+                <th>Status</th>
+                <th>Trips {{ label1 }}</th>
+                <th>Trips {{ label2 }}</th>
+                <th>Change</th>
+                <th>Stops Changed</th>
+                <th>Actions</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for route in routes %}
+            <tr class="status-{{ route.status }}" data-status="{{ route.status }}">
+                <td>{{ route.route_id }}</td>
+                <td>{{ route.route_2024.display_name if route.route_2024 else '-' }}</td>
+                <td>{{ route.route_2025.display_name if route.route_2025 else '-' }}</td>
+                <td><span class="status-badge {{ route.status }}">{{ route.status }}</span></td>
+                <td>{{ "{:,}".format(route.trips_2024) }}</td>
+                <td>{{ "{:,}".format(route.trips_2025) }}</td>
+                <td class="{% if route.trip_change_pct > 0 %}positive{% elif route.trip_change_pct < 0 %}negative{% endif %}">
+                    {% if route.trip_change_pct > 0 %}+{% endif %}{{ "{:.1f}".format(route.trip_change_pct) }}%
+                </td>
+                <td>
+                    {% if route.stops_added|length > 0 or route.stops_removed|length > 0 %}
+                    <span class="added">+{{ route.stops_added|length }}</span> /
+                    <span class="removed">-{{ route.stops_removed|length }}</span>
+                    {% else %}
+                    -
+                    {% endif %}
+                </td>
+                <td>
+                    <a href="{{ url_for('comparison.route_detail', route_id=route.route_id) }}" class="btn btn-small">View</a>
+                </td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+document.addEventListener('DOMContentLoaded', function() {
+    const statusFilter = document.getElementById('status-filter');
+    const searchFilter = document.getElementById('search-filter');
+    const tableRows = document.querySelectorAll('#routes-table tbody tr');
+
+    function filterTable() {
+        const status = statusFilter.value;
+        const search = searchFilter.value.toLowerCase();
+
+        tableRows.forEach(row => {
+            const rowStatus = row.dataset.status;
+            const rowText = row.textContent.toLowerCase();
+
+            const statusMatch = status === 'all' || rowStatus === status;
+            const searchMatch = !search || rowText.includes(search);
+
+            row.style.display = statusMatch && searchMatch ? '' : 'none';
+        });
+    }
+
+    statusFilter.addEventListener('change', filterTable);
+    searchFilter.addEventListener('input', filterTable);
+});
+</script>
+{% endblock %}

@@ -1,0 +1,174 @@
+{% extends "base.html" %}
+
+{% block title %}Stops Map - {{ comparison_name }}{% endblock %}
+
+{% block extra_css %}
+<style>
+#stops-map {
+    height: 600px;
+    width: 100%;
+    margin: 20px 0;
+}
+.map-controls {
+    margin-bottom: 15px;
+    display: flex;
+    gap: 20px;
+    flex-wrap: wrap;
+}
+.map-controls label {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    cursor: pointer;
+}
+</style>
+{% endblock %}
+
+{% block content %}
+<h1>Stops Comparison Map</h1>
+<p class="subtitle">{{ label1 }} vs {{ label2 }}</p>
+
+<div class="stats-bar">
+    {% set added_count = stops | selectattr('status', 'equalto', 'added') | list | length %}
+    {% set removed_count = stops | selectattr('status', 'equalto', 'removed') | list | length %}
+    {% set relocated_count = stops | selectattr('status', 'equalto', 'relocated') | list | length %}
+    {% set renamed_count = stops | selectattr('status', 'equalto', 'renamed') | list | length %}
+
+    <span class="stat-item"><span class="dot green"></span> Added: {{ added_count }}</span>
+    <span class="stat-item"><span class="dot red"></span> Removed: {{ removed_count }}</span>
+    <span class="stat-item"><span class="dot orange"></span> Relocated: {{ relocated_count }}</span>
+    <span class="stat-item"><span class="dot blue"></span> Renamed: {{ renamed_count }}</span>
+</div>
+
+<div class="map-controls">
+    <label><input type="checkbox" id="show-added" checked> Show Added</label>
+    <label><input type="checkbox" id="show-removed" checked> Show Removed</label>
+    <label><input type="checkbox" id="show-relocated" checked> Show Relocated</label>
+    <label><input type="checkbox" id="show-renamed" checked> Show Renamed</label>
+</div>
+
+<div class="map-legend">
+    <span class="legend-item"><span class="legend-marker green-marker"></span> Added Stops</span>
+    <span class="legend-item"><span class="legend-marker red-marker"></span> Removed Stops</span>
+    <span class="legend-item"><span class="legend-marker orange-marker"></span> Relocated Stops</span>
+    <span class="legend-item"><span class="legend-marker blue-marker"></span> Renamed Stops</span>
+</div>
+
+<div id="stops-map"></div>
+
+<h2>Changed Stops List</h2>
+<div class="table-container">
+    <table id="stops-table">
+        <thead>
+            <tr>
+                <th>Stop ID</th>
+                <th>Name ({{ label1 }})</th>
+                <th>Name ({{ label2 }})</th>
+                <th>Status</th>
+                <th>Distance Moved</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for stop in stops %}
+            <tr class="status-{{ stop.status }}">
+                <td>{{ stop.stop_id }}</td>
+                <td>{{ stop.stop_2024.stop_name if stop.stop_2024 else '-' }}</td>
+                <td>{{ stop.stop_2025.stop_name if stop.stop_2025 else '-' }}</td>
+                <td><span class="status-badge {{ stop.status }}">{{ stop.status }}</span></td>
+                <td>{% if stop.distance_moved > 0 %}{{ "{:.0f}".format(stop.distance_moved) }}m{% else %}-{% endif %}</td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+document.addEventListener('DOMContentLoaded', function() {
+    const label1 = '{{ label1 }}';
+    const label2 = '{{ label2 }}';
+
+    // Initialize map centered on Vancouver
+    const map = L.map('stops-map').setView([49.2827, -123.1207], 11);
+
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
+    }).addTo(map);
+
+    // Stop data from server
+    const stops = {{ stops | tojson }};
+
+    // Layer groups for each status
+    const layers = {
+        added: L.layerGroup().addTo(map),
+        removed: L.layerGroup().addTo(map),
+        relocated: L.layerGroup().addTo(map),
+        renamed: L.layerGroup().addTo(map)
+    };
+
+    const colors = {
+        added: { fill: '#33cc33', stroke: '#228822' },
+        removed: { fill: '#ff4444', stroke: '#cc2222' },
+        relocated: { fill: '#ff9900', stroke: '#cc7700' },
+        renamed: { fill: '#3388ff', stroke: '#2266cc' }
+    };
+
+    // Add markers
+    stops.forEach(stop => {
+        const status = stop.status;
+        if (!colors[status]) return;
+
+        // Determine coordinates
+        let lat, lon, name;
+        if (status === 'added' && stop.stop_2025) {
+            lat = stop.stop_2025.stop_lat;
+            lon = stop.stop_2025.stop_lon;
+            name = stop.stop_2025.stop_name;
+        } else if (stop.stop_2024) {
+            lat = stop.stop_2024.stop_lat;
+            lon = stop.stop_2024.stop_lon;
+            name = stop.stop_2024.stop_name;
+        }
+
+        if (lat && lon) {
+            const marker = L.circleMarker([lat, lon], {
+                radius: 6,
+                fillColor: colors[status].fill,
+                color: colors[status].stroke,
+                weight: 2,
+                opacity: 1,
+                fillOpacity: 0.8
+            });
+
+            let popup = '<strong>' + name + '</strong><br>';
+            popup += '<em>Status: ' + status + '</em>';
+            if (stop.distance_moved > 0) {
+                popup += '<br>Moved: ' + Math.round(stop.distance_moved) + 'm';
+            }
+            if (status === 'renamed' && stop.stop_2024 && stop.stop_2025) {
+                popup += '<br>Old name (' + label1 + '): ' + stop.stop_2024.stop_name;
+                popup += '<br>New name (' + label2 + '): ' + stop.stop_2025.stop_name;
+            }
+
+            marker.bindPopup(popup);
+            layers[status].addLayer(marker);
+        }
+    });
+
+    // Toggle controls
+    document.getElementById('show-added').addEventListener('change', function() {
+        this.checked ? map.addLayer(layers.added) : map.removeLayer(layers.added);
+    });
+    document.getElementById('show-removed').addEventListener('change', function() {
+        this.checked ? map.addLayer(layers.removed) : map.removeLayer(layers.removed);
+    });
+    document.getElementById('show-relocated').addEventListener('change', function() {
+        this.checked ? map.addLayer(layers.relocated) : map.removeLayer(layers.relocated);
+    });
+    document.getElementById('show-renamed').addEventListener('change', function() {
+        this.checked ? map.addLayer(layers.renamed) : map.removeLayer(layers.renamed);
+    });
+});
+</script>
+{% endblock %}
