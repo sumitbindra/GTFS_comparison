@@ -21,6 +21,22 @@
     gap: 5px;
     cursor: pointer;
 }
+.routes-cell {
+    max-width: 300px;
+}
+.route-link {
+    display: inline-block;
+    padding: 2px 6px;
+    background: #e8f4fc;
+    border-radius: 3px;
+    text-decoration: none;
+    color: #3498db;
+    font-size: 0.85rem;
+    margin: 1px;
+}
+.route-link:hover {
+    background: #d4e9f7;
+}
 </style>
 {% endblock %}
 
@@ -52,6 +68,7 @@
                 <th>Name ({{ label2 }})</th>
                 <th>Status</th>
                 <th>Distance Moved</th>
+                <th>Routes Impacted</th>
             </tr>
         </thead>
         <tbody>
@@ -62,6 +79,15 @@
                 <td>{{ stop.stop_2025.stop_name if stop.stop_2025 else '-' }}</td>
                 <td><span class="status-badge {{ stop.status }}">{{ stop.status }}</span></td>
                 <td>{% if stop.distance_moved > 0 %}{{ "{:.0f}".format(stop.distance_moved) }}m{% else %}-{% endif %}</td>
+                <td class="routes-cell">
+                    {% if stop.routes %}
+                        {% for route_id in stop.routes %}
+                        <a href="{{ url_for('comparison.route_detail', route_id=route_id) }}" class="route-link">{{ route_id }}</a>{% if not loop.last %}, {% endif %}
+                        {% endfor %}
+                    {% else %}
+                        -
+                    {% endif %}
+                </td>
             </tr>
             {% endfor %}
         </tbody>
@@ -135,6 +161,10 @@ document.addEventListener('DOMContentLoaded', function() {
             if (status === 'renamed' && stop.stop_2024 && stop.stop_2025) {
                 popup += '<br>Old name (' + label1 + '): ' + stop.stop_2024.stop_name;
                 popup += '<br>New name (' + label2 + '): ' + stop.stop_2025.stop_name;
+            }
+            if (stop.routes && stop.routes.length > 0) {
+                popup += '<br><strong>Routes:</strong> ';
+                popup += stop.routes.map(r => '<a href="/compare/route/' + r + '">' + r + '</a>').join(', ');
             }
 
             marker.bindPopup(popup);

@@ -388,6 +388,21 @@ def get_stops_comparison() -> List[StopComparison]:
         cursor.execute('SELECT stop_id, stop_name, stop_lat, stop_lon FROM stops WHERE feed_year = 2025')
         stops_2025 = {row['stop_id']: dict(row) for row in cursor.fetchall()}
 
+        # Get routes for each stop (from both feeds)
+        cursor.execute('''
+            SELECT DISTINCT stop_id, route_id FROM route_stops WHERE feed_year = 2024
+        ''')
+        routes_by_stop_2024 = {}
+        for row in cursor.fetchall():
+            routes_by_stop_2024.setdefault(row['stop_id'], set()).add(row['route_id'])
+
+        cursor.execute('''
+            SELECT DISTINCT stop_id, route_id FROM route_stops WHERE feed_year = 2025
+        ''')
+        routes_by_stop_2025 = {}
+        for row in cursor.fetchall():
+            routes_by_stop_2025.setdefault(row['stop_id'], set()).add(row['route_id'])
+
         all_stop_ids = set(stops_2024.keys()) | set(stops_2025.keys())
 
         for stop_id in sorted(all_stop_ids):
@@ -436,12 +451,18 @@ def get_stops_comparison() -> List[StopComparison]:
                 if s2024['stop_name'] != s2025['stop_name']:
                     status = 'renamed' if status == 'unchanged' else status
 
+            # Get routes that serve this stop (union of both feeds)
+            routes_2024 = routes_by_stop_2024.get(stop_id, set())
+            routes_2025 = routes_by_stop_2025.get(stop_id, set())
+            routes = sorted(routes_2024 | routes_2025)
+
             comparisons.append(StopComparison(
                 stop_id=stop_id,
                 status=status,
                 stop_2024=stop_2024,
                 stop_2025=stop_2025,
-                distance_moved=distance_moved
+                distance_moved=distance_moved,
+                routes=routes
             ))
 
     return comparisons

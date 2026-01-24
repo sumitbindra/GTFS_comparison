@@ -73,6 +73,11 @@ class StopComparison:
     stop_2024: Optional[Stop] = None
     stop_2025: Optional[Stop] = None
     distance_moved: float = 0.0  # meters
+    routes: List[str] = None  # List of route_ids that use this stop
+
+    def __post_init__(self):
+        if self.routes is None:
+            self.routes = []
 
 
 @dataclass
