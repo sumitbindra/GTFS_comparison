@@ -28,30 +28,16 @@
 <h1>Stops Comparison Map</h1>
 <p class="subtitle">{{ label1 }} vs {{ label2 }}</p>
 
-<div class="stats-bar">
-    {% set added_count = stops | selectattr('status', 'equalto', 'added') | list | length %}
-    {% set removed_count = stops | selectattr('status', 'equalto', 'removed') | list | length %}
-    {% set relocated_count = stops | selectattr('status', 'equalto', 'relocated') | list | length %}
-    {% set renamed_count = stops | selectattr('status', 'equalto', 'renamed') | list | length %}
-
-    <span class="stat-item"><span class="dot green"></span> Added: {{ added_count }}</span>
-    <span class="stat-item"><span class="dot red"></span> Removed: {{ removed_count }}</span>
-    <span class="stat-item"><span class="dot orange"></span> Relocated: {{ relocated_count }}</span>
-    <span class="stat-item"><span class="dot blue"></span> Renamed: {{ renamed_count }}</span>
-</div>
+{% set added_count = stops | selectattr('status', 'equalto', 'added') | list | length %}
+{% set removed_count = stops | selectattr('status', 'equalto', 'removed') | list | length %}
+{% set relocated_count = stops | selectattr('status', 'equalto', 'relocated') | list | length %}
+{% set renamed_count = stops | selectattr('status', 'equalto', 'renamed') | list | length %}
 
 <div class="map-controls">
-    <label><input type="checkbox" id="show-added" checked> Show Added</label>
-    <label><input type="checkbox" id="show-removed" checked> Show Removed</label>
-    <label><input type="checkbox" id="show-relocated" checked> Show Relocated</label>
-    <label><input type="checkbox" id="show-renamed" checked> Show Renamed</label>
-</div>
-
-<div class="map-legend">
-    <span class="legend-item"><span class="legend-marker green-marker"></span> Added Stops</span>
-    <span class="legend-item"><span class="legend-marker red-marker"></span> Removed Stops</span>
-    <span class="legend-item"><span class="legend-marker orange-marker"></span> Relocated Stops</span>
-    <span class="legend-item"><span class="legend-marker blue-marker"></span> Renamed Stops</span>
+    <label><input type="checkbox" id="show-added" checked> <span class="dot green"></span> Added ({{ added_count }})</label>
+    <label><input type="checkbox" id="show-removed" checked> <span class="dot red"></span> Removed ({{ removed_count }})</label>
+    <label><input type="checkbox" id="show-relocated" checked> <span class="dot orange"></span> Relocated ({{ relocated_count }})</label>
+    <label><input type="checkbox" id="show-renamed" checked> <span class="dot blue"></span> Renamed ({{ renamed_count }})</label>
 </div>
 
 <div id="stops-map"></div>

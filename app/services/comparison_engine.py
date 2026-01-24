@@ -333,9 +333,43 @@ def get_route_detail(route_id: str) -> Optional[Dict]:
         # Calculate stop changes
         stops_2024_ids = set(s['stop_id'] for s in result['stops_2024'])
         stops_2025_ids = set(s['stop_id'] for s in result['stops_2025'])
+        stops_2024_map = {s['stop_id']: s for s in result['stops_2024']}
+        stops_2025_map = {s['stop_id']: s for s in result['stops_2025']}
 
         result['stops_added'] = [s for s in result['stops_2025'] if s['stop_id'] not in stops_2024_ids]
         result['stops_removed'] = [s for s in result['stops_2024'] if s['stop_id'] not in stops_2025_ids]
+
+        # Calculate relocated and renamed stops (stops that exist in both years)
+        common_stop_ids = stops_2024_ids & stops_2025_ids
+        result['stops_relocated'] = []
+        result['stops_renamed'] = []
+
+        for stop_id in common_stop_ids:
+            s2024 = stops_2024_map[stop_id]
+            s2025 = stops_2025_map[stop_id]
+
+            # Check for relocation
+            if (s2024['stop_lat'] and s2024['stop_lon'] and
+                s2025['stop_lat'] and s2025['stop_lon']):
+                distance = haversine_distance(
+                    s2024['stop_lat'], s2024['stop_lon'],
+                    s2025['stop_lat'], s2025['stop_lon']
+                )
+                if distance > RELOCATION_THRESHOLD:
+                    result['stops_relocated'].append({
+                        **s2025,
+                        'old_lat': s2024['stop_lat'],
+                        'old_lon': s2024['stop_lon'],
+                        'distance_moved': distance
+                    })
+                    continue  # Don't double-count as renamed
+
+            # Check for rename
+            if s2024['stop_name'] != s2025['stop_name']:
+                result['stops_renamed'].append({
+                    **s2025,
+                    'old_name': s2024['stop_name']
+                })
 
         return result
 

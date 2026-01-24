@@ -9,6 +9,18 @@
     width: 100%;
     margin: 20px 0;
 }
+.map-controls {
+    margin-bottom: 15px;
+    display: flex;
+    gap: 20px;
+    flex-wrap: wrap;
+}
+.map-controls label {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    cursor: pointer;
+}
 </style>
 {% endblock %}
 
@@ -55,6 +67,8 @@
         </p>
         <p><strong>Stops Added:</strong> <span class="added">{{ route.stops_added|length }}</span></p>
         <p><strong>Stops Removed:</strong> <span class="removed">{{ route.stops_removed|length }}</span></p>
+        <p><strong>Stops Relocated:</strong> <span class="relocated">{{ route.stops_relocated|length }}</span></p>
+        <p><strong>Stops Renamed:</strong> <span class="renamed">{{ route.stops_renamed|length }}</span></p>
     </div>
 </div>
 
@@ -62,8 +76,14 @@
 <div class="map-legend">
     <span class="legend-item"><span class="legend-color blue"></span> {{ label1 }} Route</span>
     <span class="legend-item"><span class="legend-color green"></span> {{ label2 }} Route</span>
-    <span class="legend-item"><span class="legend-marker green-marker"></span> Added Stops</span>
-    <span class="legend-item"><span class="legend-marker red-marker"></span> Removed Stops</span>
+</div>
+<div class="map-controls">
+    <label><input type="checkbox" id="show-added" checked> <span class="dot green"></span> Added ({{ route.stops_added|length }})</label>
+    <label><input type="checkbox" id="show-removed" checked> <span class="dot red"></span> Removed ({{ route.stops_removed|length }})</label>
+    <label><input type="checkbox" id="show-relocated" checked> <span class="dot orange"></span> Relocated ({{ route.stops_relocated|length }})</label>
+    <label><input type="checkbox" id="show-renamed"> <span class="dot blue"></span> Renamed ({{ route.stops_renamed|length }})</label>
+    <label><input type="checkbox" id="show-all-2024"> <span class="dot outline-blue"></span> All {{ label1 }} ({{ route.stops_2024|length }})</label>
+    <label><input type="checkbox" id="show-all-2025"> <span class="dot outline-green"></span> All {{ label2 }} ({{ route.stops_2025|length }})</label>
 </div>
 <div id="route-map"></div>
 
@@ -85,6 +105,31 @@
     {% for stop in route.stops_removed %}
     <div class="stop-item removed">
         <strong>{{ stop.stop_name }}</strong>
+        <span class="stop-id">({{ stop.stop_id }})</span>
+    </div>
+    {% endfor %}
+</div>
+{% endif %}
+
+{% if route.stops_relocated %}
+<h2>Stops Relocated</h2>
+<div class="stops-list">
+    {% for stop in route.stops_relocated %}
+    <div class="stop-item relocated">
+        <strong>{{ stop.stop_name }}</strong>
+        <span class="stop-id">({{ stop.stop_id }})</span>
+        <span class="distance">Moved {{ "{:.0f}".format(stop.distance_moved) }}m</span>
+    </div>
+    {% endfor %}
+</div>
+{% endif %}
+
+{% if route.stops_renamed %}
+<h2>Stops Renamed</h2>
+<div class="stops-list">
+    {% for stop in route.stops_renamed %}
+    <div class="stop-item renamed">
+        <strong>{{ stop.old_name }}</strong> &rarr; <strong>{{ stop.stop_name }}</strong>
         <span class="stop-id">({{ stop.stop_id }})</span>
     </div>
     {% endfor %}
@@ -131,36 +176,141 @@ document.addEventListener('DOMContentLoaded', function() {
             }
         });
 
-    // Add stop markers
+    // Stop data from server
     const stopsAdded = {{ route.stops_added | tojson }};
     const stopsRemoved = {{ route.stops_removed | tojson }};
+    const stopsRelocated = {{ route.stops_relocated | tojson }};
+    const stopsRenamed = {{ route.stops_renamed | tojson }};
+    const stopsAll2024 = {{ route.stops_2024 | tojson }};
+    const stopsAll2025 = {{ route.stops_2025 | tojson }};
 
-    // Green markers for added stops
+    // Layer groups for each status
+    const layers = {
+        added: L.layerGroup().addTo(map),
+        removed: L.layerGroup().addTo(map),
+        relocated: L.layerGroup().addTo(map),
+        renamed: L.layerGroup(),  // Not added by default
+        all2024: L.layerGroup(),  // Not added by default
+        all2025: L.layerGroup()   // Not added by default
+    };
+
+    const colors = {
+        added: { fill: '#33cc33', stroke: '#228822' },
+        removed: { fill: '#ff4444', stroke: '#cc2222' },
+        relocated: { fill: '#ff9900', stroke: '#cc7700' },
+        renamed: { fill: '#3388ff', stroke: '#2266cc' },
+        all2024: { fill: '#888888', stroke: '#666666' },
+        all2025: { fill: '#bbbbbb', stroke: '#999999' }
+    };
+
+    // Add markers for added stops
     stopsAdded.forEach(stop => {
         if (stop.stop_lat && stop.stop_lon) {
-            L.circleMarker([stop.stop_lat, stop.stop_lon], {
+            const marker = L.circleMarker([stop.stop_lat, stop.stop_lon], {
                 radius: 8,
-                fillColor: '#33cc33',
-                color: '#228822',
+                fillColor: colors.added.fill,
+                color: colors.added.stroke,
                 weight: 2,
                 opacity: 1,
                 fillOpacity: 0.8
-            }).addTo(map).bindPopup('<strong>Added:</strong> ' + stop.stop_name);
+            }).bindPopup('<strong>Added:</strong> ' + stop.stop_name);
+            layers.added.addLayer(marker);
         }
     });
 
-    // Red markers for removed stops
+    // Add markers for removed stops
     stopsRemoved.forEach(stop => {
         if (stop.stop_lat && stop.stop_lon) {
-            L.circleMarker([stop.stop_lat, stop.stop_lon], {
+            const marker = L.circleMarker([stop.stop_lat, stop.stop_lon], {
                 radius: 8,
-                fillColor: '#ff4444',
-                color: '#cc2222',
+                fillColor: colors.removed.fill,
+                color: colors.removed.stroke,
                 weight: 2,
                 opacity: 1,
                 fillOpacity: 0.8
-            }).addTo(map).bindPopup('<strong>Removed:</strong> ' + stop.stop_name);
+            }).bindPopup('<strong>Removed:</strong> ' + stop.stop_name);
+            layers.removed.addLayer(marker);
         }
+    });
+
+    // Add markers for relocated stops
+    stopsRelocated.forEach(stop => {
+        if (stop.stop_lat && stop.stop_lon) {
+            const marker = L.circleMarker([stop.stop_lat, stop.stop_lon], {
+                radius: 8,
+                fillColor: colors.relocated.fill,
+                color: colors.relocated.stroke,
+                weight: 2,
+                opacity: 1,
+                fillOpacity: 0.8
+            }).bindPopup('<strong>Relocated:</strong> ' + stop.stop_name + '<br>Moved: ' + Math.round(stop.distance_moved) + 'm');
+            layers.relocated.addLayer(marker);
+        }
+    });
+
+    // Add markers for renamed stops
+    stopsRenamed.forEach(stop => {
+        if (stop.stop_lat && stop.stop_lon) {
+            const marker = L.circleMarker([stop.stop_lat, stop.stop_lon], {
+                radius: 8,
+                fillColor: colors.renamed.fill,
+                color: colors.renamed.stroke,
+                weight: 2,
+                opacity: 1,
+                fillOpacity: 0.8
+            }).bindPopup('<strong>Renamed:</strong><br>Old: ' + stop.old_name + '<br>New: ' + stop.stop_name);
+            layers.renamed.addLayer(marker);
+        }
+    });
+
+    // Add markers for all 2024 stops (outline only)
+    stopsAll2024.forEach(stop => {
+        if (stop.stop_lat && stop.stop_lon) {
+            const marker = L.circleMarker([stop.stop_lat, stop.stop_lon], {
+                radius: 6,
+                fillColor: 'transparent',
+                color: '#3388ff',
+                weight: 3,
+                opacity: 0.8,
+                fillOpacity: 0
+            }).bindPopup('<strong>' + label1 + ':</strong> ' + stop.stop_name);
+            layers.all2024.addLayer(marker);
+        }
+    });
+
+    // Add markers for all 2025 stops (outline only)
+    stopsAll2025.forEach(stop => {
+        if (stop.stop_lat && stop.stop_lon) {
+            const marker = L.circleMarker([stop.stop_lat, stop.stop_lon], {
+                radius: 6,
+                fillColor: 'transparent',
+                color: '#33cc33',
+                weight: 3,
+                opacity: 0.8,
+                fillOpacity: 0
+            }).bindPopup('<strong>' + label2 + ':</strong> ' + stop.stop_name);
+            layers.all2025.addLayer(marker);
+        }
+    });
+
+    // Toggle controls
+    document.getElementById('show-added').addEventListener('change', function() {
+        this.checked ? map.addLayer(layers.added) : map.removeLayer(layers.added);
+    });
+    document.getElementById('show-removed').addEventListener('change', function() {
+        this.checked ? map.addLayer(layers.removed) : map.removeLayer(layers.removed);
+    });
+    document.getElementById('show-relocated').addEventListener('change', function() {
+        this.checked ? map.addLayer(layers.relocated) : map.removeLayer(layers.relocated);
+    });
+    document.getElementById('show-renamed').addEventListener('change', function() {
+        this.checked ? map.addLayer(layers.renamed) : map.removeLayer(layers.renamed);
+    });
+    document.getElementById('show-all-2024').addEventListener('change', function() {
+        this.checked ? map.addLayer(layers.all2024) : map.removeLayer(layers.all2024);
+    });
+    document.getElementById('show-all-2025').addEventListener('change', function() {
+        this.checked ? map.addLayer(layers.all2025) : map.removeLayer(layers.all2025);
     });
 });
 </script>

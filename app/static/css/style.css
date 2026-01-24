@@ -413,6 +413,8 @@ tr:hover {
 .dot.red { background: #ff4444; }
 .dot.orange { background: #ff9900; }
 .dot.blue { background: #3388ff; }
+.dot.outline-blue { background: transparent; border: 3px solid #3388ff; }
+.dot.outline-green { background: transparent; border: 3px solid #33cc33; }
 
 /* Map controls */
 .map-controls {
