@@ -7,7 +7,7 @@ from collections import defaultdict
 from io import TextIOWrapper
 from typing import Callable, Optional
 
-from ..models.database import get_db, is_loaded, mark_loaded, init_db
+from ..models.database import CALENDAR_DAYS, get_db, is_loaded, mark_loaded, init_db
 
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.dirname(__file__)))
@@ -17,6 +17,16 @@ FEED_FILES = {
 }
 
 CHUNK_SIZE = 10000
+
+# The steps of loading one feed, in order, with the wording the progress page shows.
+LOAD_STEPS = (
+    ('routes', 'routes'),
+    ('stops', 'stops'),
+    ('trips', 'trips'),
+    ('calendar', 'service calendar'),
+    ('stop_times', 'stop times'),
+    ('shapes', 'shapes'),
+)
 
 
 def load_all_feeds():
@@ -33,32 +43,9 @@ def load_all_feeds():
 
 
 def load_feed(feed_year, zip_path, db_path: Optional[str] = None):
-    """Load a single GTFS feed into the database."""
-    if not os.path.exists(zip_path):
-        raise FileNotFoundError(f"GTFS file not found: {zip_path}")
-
-    with zipfile.ZipFile(zip_path, 'r') as zf:
-        # Load routes
-        print(f"  Loading routes...")
-        load_routes(zf, feed_year, db_path)
-
-        # Load stops
-        print(f"  Loading stops...")
-        load_stops(zf, feed_year, db_path)
-
-        # Load trips and build route-shape mapping
-        print(f"  Loading trips...")
-        load_trips(zf, feed_year, db_path)
-
-        # Load and aggregate stop_times
-        print(f"  Loading stop_times (this may take a moment)...")
-        load_stop_times(zf, feed_year, db_path)
-
-        # Load shapes
-        print(f"  Loading shapes...")
-        load_shapes(zf, feed_year, db_path)
-
-    mark_loaded(feed_year, db_path)
+    """Load a single GTFS feed into the database, printing progress."""
+    load_feed_with_callback(feed_year, zip_path, db_path,
+                            callback=lambda step, detail=None: print(f"  Loading {step}..."))
 
 
 def load_feed_with_callback(
@@ -70,39 +57,28 @@ def load_feed_with_callback(
     """Load a single GTFS feed with progress callbacks.
 
     Args:
-        feed_year: The feed year identifier (e.g., 2024, 2025)
+        feed_year: The feed slot (FEED_A or FEED_B)
         zip_path: Path to the GTFS zip file
         db_path: Path to the SQLite database
-        callback: Optional callback function(step_name, detail) for progress updates
+        callback: Optional callback function(step_name, detail), called before
+            each step in LOAD_STEPS
     """
     if not os.path.exists(zip_path):
         raise FileNotFoundError(f"GTFS file not found: {zip_path}")
 
+    loaders = {
+        'routes': load_routes,
+        'stops': load_stops,
+        'trips': load_trips,  # also builds the route-shape mapping
+        'calendar': load_calendar,
+        'stop_times': load_stop_times,  # aggregated per trip; builds route-stop mapping
+        'shapes': load_shapes,
+    }
     with zipfile.ZipFile(zip_path, 'r') as zf:
-        # Load routes
-        if callback:
-            callback('routes')
-        load_routes(zf, feed_year, db_path)
-
-        # Load stops
-        if callback:
-            callback('stops')
-        load_stops(zf, feed_year, db_path)
-
-        # Load trips and build route-shape mapping
-        if callback:
-            callback('trips')
-        load_trips(zf, feed_year, db_path)
-
-        # Load and aggregate stop_times
-        if callback:
-            callback('stop_times')
-        load_stop_times(zf, feed_year, db_path)
-
-        # Load shapes
-        if callback:
-            callback('shapes')
-        load_shapes(zf, feed_year, db_path)
+        for step, _label in LOAD_STEPS:
+            if callback:
+                callback(step)
+            loaders[step](zf, feed_year, db_path)
 
     mark_loaded(feed_year, db_path)
 
@@ -254,6 +230,51 @@ def load_trips(zf, feed_year, db_path: Optional[str] = None):
         ''', list(route_shapes))
 
         conn.commit()
+
+
+def load_calendar(zf, feed_year, db_path: Optional[str] = None):
+    """Load calendar.txt and calendar_dates.txt (a valid feed has at least one of them)."""
+    calendar_rows = [
+        (
+            feed_year,
+            row.get('service_id', ''),
+            *(_int_or_none(row.get(day)) for day in CALENDAR_DAYS),
+            (row.get('start_date') or '').strip(),
+            (row.get('end_date') or '').strip(),
+        )
+        for row in read_csv_from_zip(zf, 'calendar.txt')
+    ]
+
+    date_rows = []
+    for row in read_csv_from_zip(zf, 'calendar_dates.txt'):
+        exception_type = _int_or_none(row.get('exception_type'))
+        if exception_type in (1, 2):
+            date_rows.append((
+                feed_year,
+                row.get('service_id', ''),
+                (row.get('date') or '').strip(),
+                exception_type
+            ))
+
+    with get_db(db_path) as conn:
+        conn.executemany('''
+            INSERT OR REPLACE INTO calendar
+            (feed_year, service_id, monday, tuesday, wednesday, thursday, friday,
+             saturday, sunday, start_date, end_date)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ''', calendar_rows)
+        conn.executemany('''
+            INSERT OR REPLACE INTO calendar_dates (feed_year, service_id, date, exception_type)
+            VALUES (?, ?, ?, ?)
+        ''', date_rows)
+        conn.commit()
+
+
+def _int_or_none(value):
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
 
 
 def load_stop_times(zf, feed_year, db_path: Optional[str] = None):

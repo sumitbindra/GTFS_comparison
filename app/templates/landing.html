@@ -70,6 +70,22 @@
         <div class="landing-section existing-section">
             <h2>Existing Comparisons</h2>
 
+            {% if running_jobs %}
+            <div class="comparisons-list">
+                {% for job in running_jobs %}
+                <div class="comparison-item processing">
+                    <div class="comparison-info">
+                        <h3>{{ job.comparison_name }}</h3>
+                        <span class="comparison-meta">Loading...</span>
+                    </div>
+                    <div class="comparison-actions">
+                        <a class="btn btn-small" href="{{ url_for('upload.process', job_id=job.id) }}">View progress</a>
+                    </div>
+                </div>
+                {% endfor %}
+            </div>
+            {% endif %}
+
             {% if comparisons %}
             <div class="comparisons-list">
                 {% for comp in comparisons %}
@@ -93,7 +109,7 @@
                 </div>
                 {% endfor %}
             </div>
-            {% else %}
+            {% elif not running_jobs %}
             <div class="no-comparisons">
                 <p>No saved comparisons yet.</p>
                 <p>Create a new comparison by uploading two GTFS feeds.</p>

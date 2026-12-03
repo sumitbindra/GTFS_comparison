@@ -13,6 +13,33 @@ function formatPercent(num) {
     return prefix + num.toFixed(1) + '%';
 }
 
+// Escape text (stop names, route IDs, labels) before putting it into HTML such as map popups
+function escapeHtml(text) {
+    return String(text === null || text === undefined ? '' : text)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+
+// Show the change from a trips to b trips in a table cell (same wording as the server)
+function renderTripChange(cell, a, b) {
+    const span = document.createElement('span');
+    if (a === 0 && b === 0) {
+        span.className = 'muted';
+        span.textContent = '–';
+    } else if (a === 0) {
+        span.className = 'positive';
+        span.textContent = 'new';
+    } else {
+        const pct = (b - a) / a * 100;
+        span.className = pct > 0 ? 'positive' : (pct < 0 ? 'negative' : '');
+        span.textContent = formatPercent(pct);
+    }
+    cell.replaceChildren(span);
+}
+
 // Sort table by column
 function sortTable(table, column, asc = true) {
     const tbody = table.querySelector('tbody');
@@ -39,7 +66,7 @@ function sortTable(table, column, asc = true) {
 
 // Initialize sortable tables
 document.addEventListener('DOMContentLoaded', function() {
-    const tables = document.querySelectorAll('table');
+    const tables = document.querySelectorAll('table:not(.no-sort)');
 
     tables.forEach(table => {
         const headers = table.querySelectorAll('th');

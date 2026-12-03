@@ -44,16 +44,11 @@
 <h1>Stops Comparison Map</h1>
 <p class="subtitle">{{ label1 }} vs {{ label2 }}</p>
 
-{% set added_count = stops | selectattr('status', 'equalto', 'added') | list | length %}
-{% set removed_count = stops | selectattr('status', 'equalto', 'removed') | list | length %}
-{% set relocated_count = stops | selectattr('status', 'equalto', 'relocated') | list | length %}
-{% set renamed_count = stops | selectattr('status', 'equalto', 'renamed') | list | length %}
-
 <div class="map-controls">
-    <label><input type="checkbox" id="show-added" checked> <span class="dot green"></span> Added ({{ added_count }})</label>
-    <label><input type="checkbox" id="show-removed" checked> <span class="dot red"></span> Removed ({{ removed_count }})</label>
-    <label><input type="checkbox" id="show-relocated" checked> <span class="dot orange"></span> Relocated ({{ relocated_count }})</label>
-    <label><input type="checkbox" id="show-renamed" checked> <span class="dot blue"></span> Renamed ({{ renamed_count }})</label>
+    <label><input type="checkbox" id="show-added" checked> <span class="dot green"></span> Added ({{ summary.stops_added }})</label>
+    <label><input type="checkbox" id="show-removed" checked> <span class="dot red"></span> Removed ({{ summary.stops_removed }})</label>
+    <label><input type="checkbox" id="show-relocated" checked> <span class="dot orange"></span> Relocated ({{ summary.stops_relocated }})</label>
+    <label><input type="checkbox" id="show-renamed" checked> <span class="dot blue"></span> Renamed ({{ summary.stops_renamed }})</label>
 </div>
 
 <div id="stops-map"></div>
@@ -98,8 +93,8 @@
 {% block extra_js %}
 <script>
 document.addEventListener('DOMContentLoaded', function() {
-    const label1 = '{{ label1 }}';
-    const label2 = '{{ label2 }}';
+    const label1 = {{ label1 | tojson }};
+    const label2 = {{ label2 | tojson }};
 
     // Initialize map centered on Vancouver
     const map = L.map('stops-map').setView([49.2827, -123.1207], 11);
@@ -153,18 +148,21 @@ document.addEventListener('DOMContentLoaded', function() {
                 fillOpacity: 0.8
             });
 
-            let popup = '<strong>' + name + '</strong><br>';
+            // Feed text (names, route IDs, labels) is escaped: popups are HTML
+            let popup = '<strong>' + escapeHtml(name) + '</strong><br>';
             popup += '<em>Status: ' + status + '</em>';
             if (stop.distance_moved > 0) {
                 popup += '<br>Moved: ' + Math.round(stop.distance_moved) + 'm';
             }
-            if (status === 'renamed' && stop.stop_2024 && stop.stop_2025) {
-                popup += '<br>Old name (' + label1 + '): ' + stop.stop_2024.stop_name;
-                popup += '<br>New name (' + label2 + '): ' + stop.stop_2025.stop_name;
+            if (stop.renamed && stop.stop_2024 && stop.stop_2025) {
+                popup += '<br>Old name (' + escapeHtml(label1) + '): ' + escapeHtml(stop.stop_2024.stop_name);
+                popup += '<br>New name (' + escapeHtml(label2) + '): ' + escapeHtml(stop.stop_2025.stop_name);
             }
             if (stop.routes && stop.routes.length > 0) {
                 popup += '<br><strong>Routes:</strong> ';
-                popup += stop.routes.map(r => '<a href="/compare/route/' + r + '">' + r + '</a>').join(', ');
+                popup += stop.routes.map(r =>
+                    '<a href="/compare/route/' + encodeURIComponent(r) + '">' + escapeHtml(r) + '</a>'
+                ).join(', ');
             }
 
             marker.bindPopup(popup);

@@ -4,7 +4,8 @@ import os
 
 class Config:
     """Base configuration."""
-    SECRET_KEY = os.environ.get('SECRET_KEY', 'dev-key-change-in-production')
+    # When unset, create_app uses a random key saved in instance/secret_key
+    SECRET_KEY = os.environ.get('SECRET_KEY')
     DEBUG = False
     TESTING = False
 

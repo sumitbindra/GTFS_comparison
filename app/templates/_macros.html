@@ -1,0 +1,20 @@
+{# Change from t.a to t.b trips. Keep in step with renderTripChange() in comparison.js. #}
+{% macro trip_change(t) -%}
+{%- if t.a == 0 and t.b == 0 -%}
+<span class="muted">–</span>
+{%- elif t.a == 0 -%}
+<span class="positive">new</span>
+{%- else -%}
+{%- set pct = (t.b - t.a) / t.a * 100 -%}
+<span class="{{ 'positive' if pct > 0 else ('negative' if pct < 0 else '') }}">{{ '+' if pct > 0 }}{{ '{:.1f}'.format(pct) }}%</span>
+{%- endif -%}
+{%- endmacro %}
+
+{% macro raw_trips_notice() -%}
+<div class="notice">
+    Trip counts on this page are raw <code>trips.txt</code> totals, because this comparison was created
+    before the app read service calendars. Raw totals can be badly off when the two feeds organise
+    service differently. Create the comparison again from the original zip files to compare trips on a
+    typical weekday, Saturday and Sunday.
+</div>
+{%- endmacro %}

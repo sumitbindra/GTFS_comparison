@@ -112,8 +112,8 @@ def cleanup_session(session_id: str) -> bool:
     return False
 
 
-def cleanup_old_sessions(max_age_hours: int = 24) -> int:
-    """Clean up session folders older than max_age_hours.
+def cleanup_old_sessions(max_age_hours: int = 24, skip=()) -> int:
+    """Clean up session folders older than max_age_hours, except those in skip.
 
     Returns the number of cleaned up sessions.
     """
@@ -128,7 +128,7 @@ def cleanup_old_sessions(max_age_hours: int = 24) -> int:
 
     for session_id in os.listdir(UPLOAD_FOLDER):
         folder = os.path.join(UPLOAD_FOLDER, session_id)
-        if os.path.isdir(folder):
+        if session_id not in skip and os.path.isdir(folder):
             folder_mtime = os.path.getmtime(folder)
             if current_time - folder_mtime > max_age_seconds:
                 shutil.rmtree(folder)

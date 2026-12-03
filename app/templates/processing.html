@@ -1,11 +1,11 @@
 {% extends "base.html" %}
 
-{% block title %}Processing - {{ comparison_name }}{% endblock %}
+{% block title %}Processing - {{ job.comparison_name }}{% endblock %}
 
 {% block content %}
 <div class="processing-container">
     <h1>Processing Comparison</h1>
-    <p class="subtitle">{{ comparison_name }}</p>
+    <p class="subtitle">{{ job.comparison_name }}</p>
 
     <div class="progress-card">
         <div class="progress-bar-container">
@@ -13,58 +13,12 @@
         </div>
 
         <div class="progress-steps">
-            <div class="step" data-step="1">
-                <span class="step-number">1</span>
-                <span class="step-text">Validating files</span>
+            {% for step in job.steps %}
+            <div class="step" data-step="{{ loop.index }}">
+                <span class="step-number">{{ loop.index }}</span>
+                <span class="step-text">{{ step }}</span>
             </div>
-            <div class="step" data-step="2">
-                <span class="step-number">2</span>
-                <span class="step-text">Clearing existing data</span>
-            </div>
-            <div class="step" data-step="3">
-                <span class="step-number">3</span>
-                <span class="step-text">Loading {{ label1 }} routes</span>
-            </div>
-            <div class="step" data-step="4">
-                <span class="step-number">4</span>
-                <span class="step-text">Loading {{ label1 }} stops</span>
-            </div>
-            <div class="step" data-step="5">
-                <span class="step-number">5</span>
-                <span class="step-text">Loading {{ label1 }} trips</span>
-            </div>
-            <div class="step" data-step="6">
-                <span class="step-number">6</span>
-                <span class="step-text">Loading {{ label1 }} stop_times</span>
-            </div>
-            <div class="step" data-step="7">
-                <span class="step-number">7</span>
-                <span class="step-text">Loading {{ label1 }} shapes</span>
-            </div>
-            <div class="step" data-step="8">
-                <span class="step-number">8</span>
-                <span class="step-text">Loading {{ label2 }} routes</span>
-            </div>
-            <div class="step" data-step="9">
-                <span class="step-number">9</span>
-                <span class="step-text">Loading {{ label2 }} stops</span>
-            </div>
-            <div class="step" data-step="10">
-                <span class="step-number">10</span>
-                <span class="step-text">Loading {{ label2 }} trips</span>
-            </div>
-            <div class="step" data-step="11">
-                <span class="step-number">11</span>
-                <span class="step-text">Loading {{ label2 }} stop_times</span>
-            </div>
-            <div class="step" data-step="12">
-                <span class="step-number">12</span>
-                <span class="step-text">Loading {{ label2 }} shapes</span>
-            </div>
-            <div class="step" data-step="13">
-                <span class="step-number">13</span>
-                <span class="step-text">Complete</span>
-            </div>
+            {% endfor %}
         </div>
 
         <div class="current-status" id="current-status">
@@ -81,14 +35,15 @@
 
 <script>
 document.addEventListener('DOMContentLoaded', function() {
-    const sessionId = '{{ session_id }}';
+    const streamUrl = {{ url_for('upload.process_stream', job_id=job.id) | tojson }};
     const progressBar = document.getElementById('progress-bar');
     const currentStatus = document.getElementById('current-status');
     const errorContainer = document.getElementById('error-container');
     const errorMessage = document.getElementById('error-message');
 
-    // Connect to SSE stream
-    const eventSource = new EventSource('/process/' + sessionId + '/stream');
+    // The stream only reports on the job, so reconnecting (or reloading this page)
+    // is safe: it never starts the load again.
+    const eventSource = new EventSource(streamUrl);
 
     eventSource.onmessage = function(event) {
         const data = JSON.parse(event.data);
@@ -111,6 +66,10 @@ document.addEventListener('DOMContentLoaded', function() {
         } else if (data.type === 'complete') {
             progressBar.style.width = '100%';
             currentStatus.textContent = 'Complete! Redirecting...';
+            document.querySelectorAll('.step').forEach(function(step) {
+                step.classList.remove('active');
+                step.classList.add('completed');
+            });
             eventSource.close();
 
             // Redirect after a short delay
@@ -126,11 +85,14 @@ document.addEventListener('DOMContentLoaded', function() {
     };
 
     eventSource.onerror = function() {
-        eventSource.close();
-        if (!errorContainer.style.display || errorContainer.style.display === 'none') {
-            errorMessage.textContent = 'Connection lost. Please try again.';
+        if (eventSource.readyState === EventSource.CLOSED) {
+            errorMessage.textContent = 'Lost the connection to the server. The comparison appears ' +
+                                       'on the home page once it has finished loading.';
             errorContainer.style.display = 'block';
             currentStatus.textContent = 'Connection error';
+        } else {
+            // The browser retries on its own; the load keeps running on the server meanwhile.
+            currentStatus.textContent = 'Connection lost. Reconnecting...';
         }
     };
 });

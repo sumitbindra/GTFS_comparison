@@ -2,6 +2,9 @@
  * Upload functionality for GTFS Comparison Tool
  */
 
+// The server only accepts changes (upload, load, delete) from requests carrying this header
+const APP_REQUEST_HEADERS = { 'X-Requested-With': 'fetch' };
+
 document.addEventListener('DOMContentLoaded', function() {
     initDropZones();
     initUploadForm();
@@ -113,6 +116,7 @@ function initUploadForm() {
 
         fetch('/upload', {
             method: 'POST',
+            headers: APP_REQUEST_HEADERS,
             body: formData
         })
         .then(function(response) {
@@ -182,7 +186,8 @@ function initComparisonActions() {
  */
 function loadComparison(name) {
     fetch('/select/' + encodeURIComponent(name), {
-        method: 'POST'
+        method: 'POST',
+        headers: APP_REQUEST_HEADERS
     })
     .then(function(response) {
         return response.json();
@@ -247,7 +252,8 @@ function hideDeleteModal() {
  */
 function deleteComparison(name) {
     fetch('/api/comparisons/' + encodeURIComponent(name) + '/delete', {
-        method: 'POST'
+        method: 'POST',
+        headers: APP_REQUEST_HEADERS
     })
     .then(function(response) {
         return response.json();
@@ -277,15 +283,6 @@ function showError(message) {
     } else {
         alert(message);
     }
-}
-
-/**
- * Escape HTML
- */
-function escapeHtml(text) {
-    const div = document.createElement('div');
-    div.textContent = text;
-    return div.innerHTML;
 }
 
 /**

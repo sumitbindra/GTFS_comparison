@@ -1,11 +1,7 @@
 """Comparison view routes."""
 from flask import Blueprint, render_template, abort, redirect, url_for
 
-from ..services.comparison_engine import (
-    get_routes_comparison,
-    get_route_detail,
-    get_stops_comparison
-)
+from ..services.comparison_engine import get_comparison, get_route_detail
 from ..services.comparison_manager import get_active_comparison, get_active_db_path
 from ..models.database import get_feed_labels, get_comparison_name
 
@@ -32,9 +28,11 @@ def routes_comparison():
     label1, label2 = get_feed_labels(db_path)
     comparison_name = get_comparison_name(db_path)
 
-    routes = get_routes_comparison()
+    comparison = get_comparison(db_path)
     return render_template('routes_comparison.html',
-                           routes=routes,
+                           routes=comparison.routes,
+                           day_types=comparison.day_types,
+                           trip_basis=comparison.summary.trip_basis,
                            label1=label1,
                            label2=label2,
                            comparison_name=comparison_name)
@@ -51,13 +49,16 @@ def route_detail(route_id):
     label1, label2 = get_feed_labels(db_path)
     comparison_name = get_comparison_name(db_path)
 
-    detail = get_route_detail(route_id)
+    detail = get_route_detail(db_path, route_id)
 
     if not detail:
         abort(404)
 
+    comparison = get_comparison(db_path)
     return render_template('route_detail.html',
                            route=detail,
+                           day_types=comparison.day_types,
+                           trip_basis=comparison.summary.trip_basis,
                            label1=label1,
                            label2=label2,
                            comparison_name=comparison_name)
@@ -74,14 +75,14 @@ def stops_comparison():
     label1, label2 = get_feed_labels(db_path)
     comparison_name = get_comparison_name(db_path)
 
-    stops = get_stops_comparison()
+    comparison = get_comparison(db_path)
 
-    # Filter to only show changed stops for the initial view
-    changed_stops = [s for s in stops if s.status != 'unchanged']
+    # Only changed stops go on the map and in the list
+    changed_stops = [s for s in comparison.stops if s.status != 'unchanged']
 
     return render_template('map_view.html',
                            stops=changed_stops,
-                           all_stops=stops,
+                           summary=comparison.summary,
                            label1=label1,
                            label2=label2,
                            comparison_name=comparison_name)

@@ -11,6 +11,17 @@ from flask import g, has_app_context
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.dirname(__file__)))
 DEFAULT_DATABASE_PATH = os.path.join(BASE_DIR, 'data', 'gtfs_comparison.db')
 
+# A comparison stores its two feeds under these feed_year values: FEED_A is the
+# first ("Before") feed and FEED_B the second, whatever dates they actually cover.
+FEED_A = 2024
+FEED_B = 2025
+
+# Weekday columns of calendar.txt, in date.weekday() order.
+CALENDAR_DAYS = ('monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday')
+
+FEED_TABLES = ['routes', 'stops', 'trips', 'trip_stops', 'shapes', 'route_shapes', 'route_stops',
+               'calendar', 'calendar_dates']
+
 
 def get_connection(db_path: Optional[str] = None):
     """Get a database connection."""
@@ -156,6 +167,38 @@ def init_db(db_path: Optional[str] = None):
             )
         ''')
 
+        # Service calendars: which days each service_id runs. Used to count trips on a
+        # typical weekday, Saturday and Sunday instead of raw trips.txt rows.
+        cursor.execute('''
+            CREATE TABLE IF NOT EXISTS calendar (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                feed_year INTEGER NOT NULL,
+                service_id TEXT NOT NULL,
+                monday INTEGER,
+                tuesday INTEGER,
+                wednesday INTEGER,
+                thursday INTEGER,
+                friday INTEGER,
+                saturday INTEGER,
+                sunday INTEGER,
+                start_date TEXT,
+                end_date TEXT,
+                UNIQUE(feed_year, service_id)
+            )
+        ''')
+
+        # Service added (exception_type 1) or removed (2) on specific dates
+        cursor.execute('''
+            CREATE TABLE IF NOT EXISTS calendar_dates (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                feed_year INTEGER NOT NULL,
+                service_id TEXT NOT NULL,
+                date TEXT NOT NULL,
+                exception_type INTEGER NOT NULL,
+                UNIQUE(feed_year, service_id, date)
+            )
+        ''')
+
         # Metadata table (for tracking load status and labels)
         cursor.execute('''
             CREATE TABLE IF NOT EXISTS metadata (
@@ -201,8 +244,7 @@ def clear_feed(feed_year, db_path: Optional[str] = None):
     """Clear all data for a specific feed year."""
     with get_db(db_path) as conn:
         cursor = conn.cursor()
-        tables = ['routes', 'stops', 'trips', 'trip_stops', 'shapes', 'route_shapes', 'route_stops']
-        for table in tables:
+        for table in FEED_TABLES:
             cursor.execute(f'DELETE FROM {table} WHERE feed_year = ?', (feed_year,))
         cursor.execute('DELETE FROM metadata WHERE key = ?', (f'loaded_{feed_year}',))
         conn.commit()
@@ -212,8 +254,7 @@ def clear_all_data(db_path: Optional[str] = None):
     """Clear all data from the database."""
     with get_db(db_path) as conn:
         cursor = conn.cursor()
-        tables = ['routes', 'stops', 'trips', 'trip_stops', 'shapes', 'route_shapes', 'route_stops', 'metadata']
-        for table in tables:
+        for table in FEED_TABLES + ['metadata']:
             cursor.execute(f'DELETE FROM {table}')
         conn.commit()
 

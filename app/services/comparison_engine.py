@@ -1,16 +1,48 @@
-"""Comparison engine for GTFS feeds."""
+"""Comparison engine for GTFS feeds.
+
+Every page reads from one Comparison, built once per database file and cached,
+so the dashboard cards, routes table, stops map and route pages always agree on
+what was added, removed or changed.
+
+Trips are compared on a typical weekday, Saturday and Sunday of each feed, using
+calendar.txt and calendar_dates.txt. Raw trips.txt rows are not comparable
+between feeds: one feed may run a single weekday service while another repeats
+every trip under separate Monday-Tuesday, Wednesday, ... services.
+"""
 import json
 import math
-from typing import Dict, List, Tuple, Optional
+import os
+import threading
+from collections import Counter, defaultdict
+from dataclasses import asdict, dataclass, field
+from datetime import date, timedelta
+from typing import Dict, List, Optional, Tuple
 
-from ..models.database import get_db
+from ..models.database import CALENDAR_DAYS, FEED_A, FEED_B, get_db
 from ..models.gtfs_models import (
-    Route, Stop, RouteComparison, StopComparison, ComparisonSummary
+    ALL_TRIPS, DAY_TYPES, ComparisonSummary, Route, RouteComparison, ServiceDay, Stop,
+    StopComparison, TripCount
 )
 
 
 # Distance threshold for considering a stop as "relocated" (in meters)
 RELOCATION_THRESHOLD = 50
+
+# A route is "modified" when its trips on any compared day change by more than this (%)
+TRIP_CHANGE_THRESHOLD = 10
+
+# Calendar days scanned per feed when picking typical days (about ten years)
+MAX_CALENDAR_DAYS = 3660
+
+# How many computed comparisons to keep in memory
+CACHE_SIZE = 4
+
+TRIP_REASONS = {
+    'weekday': 'weekday trips',
+    'saturday': 'Saturday trips',
+    'sunday': 'Sunday trips',
+    ALL_TRIPS: 'trips',
+}
 
 
 def haversine_distance(lat1, lon1, lat2, lon2):
@@ -29,453 +61,424 @@ def haversine_distance(lat1, lon1, lat2, lon2):
     return R * c
 
 
-def get_comparison_summary() -> ComparisonSummary:
+@dataclass
+class Comparison:
+    """Everything the pages show for one comparison database."""
+    routes: List[RouteComparison]
+    stops: List[StopComparison]
+    summary: ComparisonSummary
+    # Day types shown in trip columns: DAY_TYPES, or (ALL_TRIPS,) without calendar data
+    day_types: Tuple[str, ...]
+    _routes_by_id: Dict[str, RouteComparison] = field(init=False, repr=False)
+    _stops_by_id: Dict[str, StopComparison] = field(init=False, repr=False)
+
+    def __post_init__(self):
+        self._routes_by_id = {r.route_id: r for r in self.routes}
+        self._stops_by_id = {s.stop_id: s for s in self.stops}
+
+    def route(self, route_id: str) -> Optional[RouteComparison]:
+        return self._routes_by_id.get(route_id)
+
+    def stop(self, stop_id: str) -> Optional[StopComparison]:
+        return self._stops_by_id.get(stop_id)
+
+
+_cache: Dict[str, Tuple[Tuple[int, int], Comparison]] = {}
+_cache_lock = threading.Lock()
+
+
+def get_comparison(db_path: str) -> Comparison:
+    """Return the comparison for a database file, computed once per version of the file."""
+    stat = os.stat(db_path)
+    version = (stat.st_mtime_ns, stat.st_size)
+    with _cache_lock:
+        cached = _cache.get(db_path)
+        if cached and cached[0] == version:
+            return cached[1]
+
+    comparison = _build_comparison(db_path)
+
+    with _cache_lock:
+        _cache.pop(db_path, None)
+        _cache[db_path] = (version, comparison)
+        while len(_cache) > CACHE_SIZE:
+            del _cache[next(iter(_cache))]
+    return comparison
+
+
+def get_comparison_summary(db_path: str) -> ComparisonSummary:
     """Get overall comparison summary statistics."""
-    summary = ComparisonSummary()
-
-    with get_db() as conn:
-        cursor = conn.cursor()
-
-        # Get route counts
-        cursor.execute('SELECT route_id FROM routes WHERE feed_year = 2024')
-        routes_2024 = set(row['route_id'] for row in cursor.fetchall())
-
-        cursor.execute('SELECT route_id FROM routes WHERE feed_year = 2025')
-        routes_2025 = set(row['route_id'] for row in cursor.fetchall())
-
-        summary.routes_added = len(routes_2025 - routes_2024)
-        summary.routes_removed = len(routes_2024 - routes_2025)
-
-        # Get stop counts
-        cursor.execute('SELECT stop_id FROM stops WHERE feed_year = 2024')
-        stops_2024 = set(row['stop_id'] for row in cursor.fetchall())
-
-        cursor.execute('SELECT stop_id FROM stops WHERE feed_year = 2025')
-        stops_2025 = set(row['stop_id'] for row in cursor.fetchall())
-
-        summary.stops_added = len(stops_2025 - stops_2024)
-        summary.stops_removed = len(stops_2024 - stops_2025)
-
-        # Count relocated/renamed stops
-        common_stops = stops_2024 & stops_2025
-        for stop_id in common_stops:
-            cursor.execute('''
-                SELECT stop_name, stop_lat, stop_lon FROM stops
-                WHERE feed_year = 2024 AND stop_id = ?
-            ''', (stop_id,))
-            s2024 = cursor.fetchone()
-
-            cursor.execute('''
-                SELECT stop_name, stop_lat, stop_lon FROM stops
-                WHERE feed_year = 2025 AND stop_id = ?
-            ''', (stop_id,))
-            s2025 = cursor.fetchone()
-
-            if s2024 and s2025:
-                if s2024['stop_lat'] and s2024['stop_lon'] and s2025['stop_lat'] and s2025['stop_lon']:
-                    dist = haversine_distance(
-                        s2024['stop_lat'], s2024['stop_lon'],
-                        s2025['stop_lat'], s2025['stop_lon']
-                    )
-                    if dist > RELOCATION_THRESHOLD:
-                        summary.stops_relocated += 1
-
-                if s2024['stop_name'] != s2025['stop_name']:
-                    summary.stops_renamed += 1
-
-        # Get trip counts
-        cursor.execute('SELECT COUNT(*) as count FROM trips WHERE feed_year = 2024')
-        summary.total_trips_2024 = cursor.fetchone()['count']
-
-        cursor.execute('SELECT COUNT(*) as count FROM trips WHERE feed_year = 2025')
-        summary.total_trips_2025 = cursor.fetchone()['count']
-
-        # Count modified routes (name changes or significant trip count changes)
-        common_routes = routes_2024 & routes_2025
-        for route_id in common_routes:
-            cursor.execute('''
-                SELECT route_short_name, route_long_name FROM routes
-                WHERE feed_year = 2024 AND route_id = ?
-            ''', (route_id,))
-            r2024 = cursor.fetchone()
-
-            cursor.execute('''
-                SELECT route_short_name, route_long_name FROM routes
-                WHERE feed_year = 2025 AND route_id = ?
-            ''', (route_id,))
-            r2025 = cursor.fetchone()
-
-            # Check for name changes
-            if r2024 and r2025:
-                if (r2024['route_short_name'] != r2025['route_short_name'] or
-                    r2024['route_long_name'] != r2025['route_long_name']):
-                    summary.routes_modified += 1
-                    continue
-
-            # Check for trip count changes > 10%
-            cursor.execute('''
-                SELECT COUNT(*) as count FROM trips WHERE feed_year = 2024 AND route_id = ?
-            ''', (route_id,))
-            trips_2024 = cursor.fetchone()['count']
-
-            cursor.execute('''
-                SELECT COUNT(*) as count FROM trips WHERE feed_year = 2025 AND route_id = ?
-            ''', (route_id,))
-            trips_2025 = cursor.fetchone()['count']
-
-            if trips_2024 > 0:
-                change_pct = abs(trips_2025 - trips_2024) / trips_2024 * 100
-                if change_pct > 10:
-                    summary.routes_modified += 1
-
-        summary.routes_unchanged = len(common_routes) - summary.routes_modified
-
-    return summary
+    return get_comparison(db_path).summary
 
 
-def get_routes_comparison() -> List[RouteComparison]:
+def get_routes_comparison(db_path: str) -> List[RouteComparison]:
     """Get detailed comparison of all routes."""
-    comparisons = []
-
-    with get_db() as conn:
-        cursor = conn.cursor()
-
-        # Get all route IDs
-        cursor.execute('SELECT DISTINCT route_id FROM routes WHERE feed_year = 2024')
-        routes_2024 = {row['route_id'] for row in cursor.fetchall()}
-
-        cursor.execute('SELECT DISTINCT route_id FROM routes WHERE feed_year = 2025')
-        routes_2025 = {row['route_id'] for row in cursor.fetchall()}
-
-        all_routes = routes_2024 | routes_2025
-
-        for route_id in sorted(all_routes):
-            comparison = _compare_route(cursor, route_id, routes_2024, routes_2025)
-            comparisons.append(comparison)
-
-    return comparisons
+    return get_comparison(db_path).routes
 
 
-def _compare_route(cursor, route_id, routes_2024, routes_2025) -> RouteComparison:
-    """Compare a single route between feeds."""
-    route_2024 = None
-    route_2025 = None
-    trips_2024 = 0
-    trips_2025 = 0
-
-    if route_id in routes_2024:
-        cursor.execute('''
-            SELECT * FROM routes WHERE feed_year = 2024 AND route_id = ?
-        ''', (route_id,))
-        row = cursor.fetchone()
-        if row:
-            route_2024 = Route(
-                route_id=row['route_id'],
-                feed_year=2024,
-                route_short_name=row['route_short_name'],
-                route_long_name=row['route_long_name'],
-                route_desc=row['route_desc'],
-                route_type=row['route_type'],
-                route_color=row['route_color']
-            )
-
-        cursor.execute('''
-            SELECT COUNT(*) as count FROM trips WHERE feed_year = 2024 AND route_id = ?
-        ''', (route_id,))
-        trips_2024 = cursor.fetchone()['count']
-
-    if route_id in routes_2025:
-        cursor.execute('''
-            SELECT * FROM routes WHERE feed_year = 2025 AND route_id = ?
-        ''', (route_id,))
-        row = cursor.fetchone()
-        if row:
-            route_2025 = Route(
-                route_id=row['route_id'],
-                feed_year=2025,
-                route_short_name=row['route_short_name'],
-                route_long_name=row['route_long_name'],
-                route_desc=row['route_desc'],
-                route_type=row['route_type'],
-                route_color=row['route_color']
-            )
-
-        cursor.execute('''
-            SELECT COUNT(*) as count FROM trips WHERE feed_year = 2025 AND route_id = ?
-        ''', (route_id,))
-        trips_2025 = cursor.fetchone()['count']
-
-    # Determine status
-    if route_id not in routes_2024:
-        status = 'added'
-    elif route_id not in routes_2025:
-        status = 'removed'
-    else:
-        status = 'unchanged'
-        # Check for modifications
-        name_changed = (route_2024.route_short_name != route_2025.route_short_name or
-                       route_2024.route_long_name != route_2025.route_long_name)
-        if name_changed:
-            status = 'modified'
-
-    # Calculate trip change percentage
-    trip_change_pct = 0.0
-    if trips_2024 > 0:
-        trip_change_pct = ((trips_2025 - trips_2024) / trips_2024) * 100
-
-    # Get stop changes for the route
-    stops_added = []
-    stops_removed = []
-
-    cursor.execute('''
-        SELECT stop_id FROM route_stops WHERE feed_year = 2024 AND route_id = ?
-    ''', (route_id,))
-    stops_2024 = set(row['stop_id'] for row in cursor.fetchall())
-
-    cursor.execute('''
-        SELECT stop_id FROM route_stops WHERE feed_year = 2025 AND route_id = ?
-    ''', (route_id,))
-    stops_2025 = set(row['stop_id'] for row in cursor.fetchall())
-
-    stops_added = list(stops_2025 - stops_2024)
-    stops_removed = list(stops_2024 - stops_2025)
-
-    if (stops_added or stops_removed) and status == 'unchanged':
-        status = 'modified'
-
-    return RouteComparison(
-        route_id=route_id,
-        status=status,
-        route_2024=route_2024,
-        route_2025=route_2025,
-        trips_2024=trips_2024,
-        trips_2025=trips_2025,
-        trip_change_pct=trip_change_pct,
-        stops_added=stops_added,
-        stops_removed=stops_removed,
-        name_changed=route_2024 and route_2025 and (
-            route_2024.route_short_name != route_2025.route_short_name or
-            route_2024.route_long_name != route_2025.route_long_name
-        )
-    )
+def get_stops_comparison(db_path: str) -> List[StopComparison]:
+    """Get comparison of all stops."""
+    return get_comparison(db_path).stops
 
 
-def get_route_detail(route_id: str) -> Optional[Dict]:
-    """Get detailed information for a single route."""
-    with get_db() as conn:
-        cursor = conn.cursor()
+def _build_comparison(db_path: str) -> Comparison:
+    feeds = (FEED_A, FEED_B)
+    routes = {feed: {} for feed in feeds}
+    stops = {feed: {} for feed in feeds}
+    stops_by_route = {feed: defaultdict(set) for feed in feeds}
+    routes_by_stop = {feed: defaultdict(set) for feed in feeds}
+    trips_by_route = {feed: defaultdict(Counter) for feed in feeds}  # route -> service -> trips
+    trips_by_service = {feed: Counter() for feed in feeds}
 
-        # Check if route exists in either feed
-        cursor.execute('SELECT route_id FROM routes WHERE route_id = ?', (route_id,))
-        if not cursor.fetchone():
-            return None
+    with get_db(db_path) as conn:
+        for row in conn.execute('SELECT * FROM routes'):
+            if row['feed_year'] in routes:
+                routes[row['feed_year']][row['route_id']] = Route(
+                    route_id=row['route_id'],
+                    feed_year=row['feed_year'],
+                    route_short_name=row['route_short_name'],
+                    route_long_name=row['route_long_name'],
+                    route_desc=row['route_desc'],
+                    route_type=row['route_type'],
+                    route_color=row['route_color'],
+                    agency_id=row['agency_id']
+                )
 
-        result = {
-            'route_id': route_id,
-            'route_2024': None,
-            'route_2025': None,
-            'trips_2024': 0,
-            'trips_2025': 0,
-            'stops_2024': [],
-            'stops_2025': [],
-            'stops_added': [],
-            'stops_removed': [],
-            'shapes_2024': [],
-            'shapes_2025': []
+        for row in conn.execute('SELECT feed_year, stop_id, stop_name, stop_lat, stop_lon FROM stops'):
+            if row['feed_year'] in stops:
+                stops[row['feed_year']][row['stop_id']] = Stop(
+                    stop_id=row['stop_id'],
+                    feed_year=row['feed_year'],
+                    stop_name=row['stop_name'],
+                    stop_lat=row['stop_lat'],
+                    stop_lon=row['stop_lon']
+                )
+
+        for row in conn.execute('SELECT feed_year, route_id, stop_id FROM route_stops'):
+            if row['feed_year'] in stops_by_route:
+                stops_by_route[row['feed_year']][row['route_id']].add(row['stop_id'])
+                routes_by_stop[row['feed_year']][row['stop_id']].add(row['route_id'])
+
+        for row in conn.execute('''
+            SELECT feed_year, route_id, service_id, COUNT(*) AS trips
+            FROM trips
+            GROUP BY feed_year, route_id, service_id
+        '''):
+            if row['feed_year'] in trips_by_route:
+                trips_by_route[row['feed_year']][row['route_id']][row['service_id']] += row['trips']
+                trips_by_service[row['feed_year']][row['service_id']] += row['trips']
+
+        service_days = {
+            feed: _typical_service_days(conn, feed, trips_by_service[feed]) for feed in feeds
         }
 
-        # Get route info for both years
-        for year in [2024, 2025]:
-            cursor.execute('''
-                SELECT * FROM routes WHERE feed_year = ? AND route_id = ?
-            ''', (year, route_id))
-            row = cursor.fetchone()
-            if row:
-                result[f'route_{year}'] = {
-                    'route_id': row['route_id'],
-                    'route_short_name': row['route_short_name'],
-                    'route_long_name': row['route_long_name'],
-                    'route_type': row['route_type'],
-                    'route_color': row['route_color']
-                }
+    if service_days[FEED_A] and service_days[FEED_B]:
+        day_types = DAY_TYPES
+        day_services = {
+            feed: {day: set(service_days[feed][day].service_ids) for day in DAY_TYPES}
+            for feed in feeds
+        }
+    else:
+        # Without calendars for both feeds, fall back to raw trips.txt counts.
+        day_types = (ALL_TRIPS,)
+        day_services = {feed: {} for feed in feeds}
+    trip_keys = tuple(dict.fromkeys(day_types + (ALL_TRIPS,)))
 
-            # Get trip count
-            cursor.execute('''
-                SELECT COUNT(*) as count FROM trips WHERE feed_year = ? AND route_id = ?
-            ''', (year, route_id))
-            result[f'trips_{year}'] = cursor.fetchone()['count']
+    def count(feed, by_service, day):
+        services = day_services[feed].get(day)
+        if services is None:  # ALL_TRIPS: every service
+            return sum(by_service.values())
+        return sum(n for service_id, n in by_service.items() if service_id in services)
 
-            # Get stops served by this route with their info
-            cursor.execute('''
+    route_results = []
+    for route_id in sorted(routes[FEED_A].keys() | routes[FEED_B].keys()):
+        route_a = routes[FEED_A].get(route_id)
+        route_b = routes[FEED_B].get(route_id)
+        trips = {
+            day: TripCount(count(FEED_A, trips_by_route[FEED_A].get(route_id, {}), day),
+                           count(FEED_B, trips_by_route[FEED_B].get(route_id, {}), day))
+            for day in trip_keys
+        }
+        stops_a = stops_by_route[FEED_A].get(route_id, set())
+        stops_b = stops_by_route[FEED_B].get(route_id, set())
+        stops_added = sorted(stops_b - stops_a)
+        stops_removed = sorted(stops_a - stops_b)
+        name_changed = bool(route_a and route_b and (
+            route_a.route_short_name != route_b.route_short_name or
+            route_a.route_long_name != route_b.route_long_name
+        ))
+
+        reasons = []
+        if route_a is None:
+            status = 'added'
+        elif route_b is None:
+            status = 'removed'
+        else:
+            if name_changed:
+                reasons.append('name')
+            if stops_added or stops_removed:
+                reasons.append('stops')
+            reasons += [TRIP_REASONS[day] for day in day_types if _trips_changed(trips[day])]
+            status = 'modified' if reasons else 'unchanged'
+
+        route_results.append(RouteComparison(
+            route_id=route_id,
+            status=status,
+            route_2024=route_a,
+            route_2025=route_b,
+            trips=trips,
+            stops_added=stops_added,
+            stops_removed=stops_removed,
+            name_changed=name_changed,
+            change_reasons=reasons
+        ))
+
+    stop_results = []
+    for stop_id in sorted(stops[FEED_A].keys() | stops[FEED_B].keys()):
+        stop_a = stops[FEED_A].get(stop_id)
+        stop_b = stops[FEED_B].get(stop_id)
+        status, distance, renamed = classify_stop(stop_a, stop_b)
+        served_by = routes_by_stop[FEED_A].get(stop_id, set()) | routes_by_stop[FEED_B].get(stop_id, set())
+        stop_results.append(StopComparison(
+            stop_id=stop_id,
+            status=status,
+            stop_2024=stop_a,
+            stop_2025=stop_b,
+            distance_moved=distance,
+            routes=sorted(served_by),
+            renamed=renamed
+        ))
+
+    route_counts = Counter(r.status for r in route_results)
+    stop_counts = Counter(s.status for s in stop_results)
+    summary = ComparisonSummary(
+        routes_added=route_counts['added'],
+        routes_removed=route_counts['removed'],
+        routes_modified=route_counts['modified'],
+        routes_unchanged=route_counts['unchanged'],
+        stops_added=stop_counts['added'],
+        stops_removed=stop_counts['removed'],
+        stops_relocated=stop_counts['relocated'],
+        stops_renamed=stop_counts['renamed'],
+        trip_basis='service_day' if day_types == DAY_TYPES else 'raw',
+        trips={
+            day: TripCount(count(FEED_A, trips_by_service[FEED_A], day),
+                           count(FEED_B, trips_by_service[FEED_B], day))
+            for day in trip_keys
+        },
+        service_days_a=service_days[FEED_A] or {},
+        service_days_b=service_days[FEED_B] or {}
+    )
+    return Comparison(routes=route_results, stops=stop_results, summary=summary, day_types=day_types)
+
+
+def _trips_changed(trips: TripCount) -> bool:
+    if trips.a == 0:
+        return trips.b > 0
+    return abs(trips.change_pct) > TRIP_CHANGE_THRESHOLD
+
+
+def classify_stop(stop_a: Optional[Stop], stop_b: Optional[Stop]) -> Tuple[str, float, bool]:
+    """Return (status, meters moved, renamed) for a stop in the first and second feed.
+
+    A stop that moved more than RELOCATION_THRESHOLD is 'relocated' even if it was
+    also renamed (renamed is then True), so every stop has exactly one status.
+    """
+    if stop_a is None:
+        return 'added', 0.0, False
+    if stop_b is None:
+        return 'removed', 0.0, False
+
+    distance = 0.0
+    if None not in (stop_a.stop_lat, stop_a.stop_lon, stop_b.stop_lat, stop_b.stop_lon):
+        distance = haversine_distance(stop_a.stop_lat, stop_a.stop_lon,
+                                      stop_b.stop_lat, stop_b.stop_lon)
+    renamed = stop_a.stop_name != stop_b.stop_name
+
+    if distance > RELOCATION_THRESHOLD:
+        return 'relocated', distance, renamed
+    if renamed:
+        return 'renamed', distance, True
+    return 'unchanged', distance, False
+
+
+def _typical_service_days(conn, feed: int, trips_by_service: Counter) -> Optional[Dict[str, ServiceDay]]:
+    """Pick a typical weekday, Saturday and Sunday for one feed.
+
+    Every date the feed covers is grouped by the set of services running on it.
+    For each day type, the set that runs on the most dates wins (ties: more
+    trips, then the earlier date), so holidays and one-off event days are
+    outvoted. Returns None when the database has no usable calendar data for
+    the feed, e.g. comparisons created before calendars were loaded.
+    """
+    if not _has_table(conn, 'calendar'):
+        return None
+
+    weekly = [[] for _ in CALENDAR_DAYS]  # weekday -> [(start, end, service_id)]
+    first = last = None
+    for row in conn.execute('SELECT * FROM calendar WHERE feed_year = ?', (feed,)):
+        start, end = _parse_date(row['start_date']), _parse_date(row['end_date'])
+        if start is None or end is None or end < start:
+            continue
+        for weekday, column in enumerate(CALENDAR_DAYS):
+            if row[column] == 1:
+                weekly[weekday].append((start, end, row['service_id']))
+        first = start if first is None else min(first, start)
+        last = end if last is None else max(last, end)
+
+    added, removed = defaultdict(set), defaultdict(set)
+    for row in conn.execute(
+            'SELECT service_id, date, exception_type FROM calendar_dates WHERE feed_year = ?', (feed,)):
+        day = _parse_date(row['date'])
+        if day is None:
+            continue
+        (added if row['exception_type'] == 1 else removed)[day].add(row['service_id'])
+        first = day if first is None else min(first, day)
+        last = day if last is None else max(last, day)
+
+    if first is None:
+        return None
+
+    patterns = {day_type: Counter() for day_type in DAY_TYPES}  # services running -> dates
+    first_seen = {}
+    last = min(last, first + timedelta(days=MAX_CALENDAR_DAYS - 1))
+    day = first
+    while day <= last:
+        services = {sid for start, end, sid in weekly[day.weekday()] if start <= day <= end}
+        services |= added.get(day, set())
+        services -= removed.get(day, set())
+        running = frozenset(sid for sid in services if trips_by_service.get(sid))
+        if running:
+            day_type = _day_type(day)
+            patterns[day_type][running] += 1
+            first_seen.setdefault((day_type, running), day)
+        day += timedelta(days=1)
+
+    if not any(patterns.values()):
+        return None
+
+    result = {}
+    for day_type, counts in patterns.items():
+        if not counts:
+            result[day_type] = ServiceDay(day_type, None, 0, 0, (), 0)
+            continue
+
+        def rank(item, day_type=day_type):
+            services, n_dates = item
+            trips = sum(trips_by_service[s] for s in services)
+            return n_dates, trips, -first_seen[(day_type, services)].toordinal()
+
+        services, n_dates = max(counts.items(), key=rank)
+        result[day_type] = ServiceDay(
+            day_type=day_type,
+            date=first_seen[(day_type, services)],
+            matching_dates=n_dates,
+            total_dates=sum(counts.values()),
+            service_ids=tuple(sorted(services)),
+            trips=sum(trips_by_service[s] for s in services)
+        )
+    return result
+
+
+def _has_table(conn, name: str) -> bool:
+    return conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (name,)
+    ).fetchone() is not None
+
+
+def _parse_date(value) -> Optional[date]:
+    """Parse a GTFS YYYYMMDD date, or return None."""
+    try:
+        text = str(value).strip()
+        return date(int(text[:4]), int(text[4:6]), int(text[6:8]))
+    except (TypeError, ValueError):
+        return None
+
+
+def _day_type(day: date) -> str:
+    if day.weekday() < 5:
+        return 'weekday'
+    return 'saturday' if day.weekday() == 5 else 'sunday'
+
+
+def get_route_detail(db_path: str, route_id: str) -> Optional[Dict]:
+    """Get detailed information for a single route, with the statuses the other pages use."""
+    comparison = get_comparison(db_path)
+    route = comparison.route(route_id)
+    if route is None:
+        return None
+
+    result = {
+        'route_id': route_id,
+        'status': route.status,
+        'change_reasons': list(route.change_reasons),
+        'route_2024': asdict(route.route_2024) if route.route_2024 else None,
+        'route_2025': asdict(route.route_2025) if route.route_2025 else None,
+        'trips': {day: route.trips[day].to_dict() for day in comparison.day_types},
+        # Raw trips.txt rows, kept for the JSON API
+        'trips_2024': route.trips[ALL_TRIPS].a,
+        'trips_2025': route.trips[ALL_TRIPS].b,
+    }
+
+    with get_db(db_path) as conn:
+        for feed, suffix in ((FEED_A, '2024'), (FEED_B, '2025')):
+            # Stops served by this route, with their info
+            rows = conn.execute('''
                 SELECT s.stop_id, s.stop_name, s.stop_lat, s.stop_lon
                 FROM route_stops rs
                 JOIN stops s ON rs.stop_id = s.stop_id AND rs.feed_year = s.feed_year
                 WHERE rs.feed_year = ? AND rs.route_id = ?
-            ''', (year, route_id))
-            stops = [dict(row) for row in cursor.fetchall()]
-            result[f'stops_{year}'] = stops
+                ORDER BY s.stop_id
+            ''', (feed, route_id)).fetchall()
+            result[f'stops_{suffix}'] = [dict(row) for row in rows]
 
-            # Get shapes for this route
-            cursor.execute('''
+            # Shapes for this route
+            rows = conn.execute('''
                 SELECT DISTINCT sh.shape_id, sh.geojson
                 FROM route_shapes rs
                 JOIN shapes sh ON rs.shape_id = sh.shape_id AND rs.feed_year = sh.feed_year
                 WHERE rs.feed_year = ? AND rs.route_id = ?
-            ''', (year, route_id))
-            shapes = []
-            for row in cursor.fetchall():
-                shapes.append({
-                    'shape_id': row['shape_id'],
-                    'geojson': json.loads(row['geojson'])
-                })
-            result[f'shapes_{year}'] = shapes
+            ''', (feed, route_id)).fetchall()
+            result[f'shapes_{suffix}'] = [
+                {'shape_id': row['shape_id'], 'geojson': json.loads(row['geojson'])} for row in rows
+            ]
 
-        # Calculate stop changes
-        stops_2024_ids = set(s['stop_id'] for s in result['stops_2024'])
-        stops_2025_ids = set(s['stop_id'] for s in result['stops_2025'])
-        stops_2024_map = {s['stop_id']: s for s in result['stops_2024']}
-        stops_2025_map = {s['stop_id']: s for s in result['stops_2025']}
+    stops_a = {s['stop_id']: s for s in result['stops_2024']}
+    stops_b = {s['stop_id']: s for s in result['stops_2025']}
+    result['stops_added'] = [s for stop_id, s in stops_b.items() if stop_id not in stops_a]
+    result['stops_removed'] = [s for stop_id, s in stops_a.items() if stop_id not in stops_b]
+    result['stops_relocated'] = []
+    result['stops_renamed'] = []
 
-        result['stops_added'] = [s for s in result['stops_2025'] if s['stop_id'] not in stops_2024_ids]
-        result['stops_removed'] = [s for s in result['stops_2024'] if s['stop_id'] not in stops_2025_ids]
+    # Stops on the route in both feeds keep the status they have on the stops map
+    for stop_id in sorted(stops_a.keys() & stops_b.keys()):
+        stop = comparison.stop(stop_id)
+        if stop is None:
+            continue
+        old, new = stops_a[stop_id], stops_b[stop_id]
+        if stop.status == 'relocated':
+            result['stops_relocated'].append({
+                **new,
+                'old_lat': old['stop_lat'],
+                'old_lon': old['stop_lon'],
+                'old_name': old['stop_name'],
+                'renamed': stop.renamed,
+                'distance_moved': stop.distance_moved
+            })
+        elif stop.status == 'renamed':
+            result['stops_renamed'].append({**new, 'old_name': old['stop_name']})
 
-        # Calculate relocated and renamed stops (stops that exist in both years)
-        common_stop_ids = stops_2024_ids & stops_2025_ids
-        result['stops_relocated'] = []
-        result['stops_renamed'] = []
-
-        for stop_id in common_stop_ids:
-            s2024 = stops_2024_map[stop_id]
-            s2025 = stops_2025_map[stop_id]
-
-            # Check for relocation
-            if (s2024['stop_lat'] and s2024['stop_lon'] and
-                s2025['stop_lat'] and s2025['stop_lon']):
-                distance = haversine_distance(
-                    s2024['stop_lat'], s2024['stop_lon'],
-                    s2025['stop_lat'], s2025['stop_lon']
-                )
-                if distance > RELOCATION_THRESHOLD:
-                    result['stops_relocated'].append({
-                        **s2025,
-                        'old_lat': s2024['stop_lat'],
-                        'old_lon': s2024['stop_lon'],
-                        'distance_moved': distance
-                    })
-                    continue  # Don't double-count as renamed
-
-            # Check for rename
-            if s2024['stop_name'] != s2025['stop_name']:
-                result['stops_renamed'].append({
-                    **s2025,
-                    'old_name': s2024['stop_name']
-                })
-
-        return result
+    return result
 
 
-def get_stops_comparison() -> List[StopComparison]:
-    """Get comparison of all stops."""
-    comparisons = []
-
-    with get_db() as conn:
-        cursor = conn.cursor()
-
-        # Get all stops
-        cursor.execute('SELECT stop_id, stop_name, stop_lat, stop_lon FROM stops WHERE feed_year = 2024')
-        stops_2024 = {row['stop_id']: dict(row) for row in cursor.fetchall()}
-
-        cursor.execute('SELECT stop_id, stop_name, stop_lat, stop_lon FROM stops WHERE feed_year = 2025')
-        stops_2025 = {row['stop_id']: dict(row) for row in cursor.fetchall()}
-
-        # Get routes for each stop (from both feeds)
-        cursor.execute('''
-            SELECT DISTINCT stop_id, route_id FROM route_stops WHERE feed_year = 2024
-        ''')
-        routes_by_stop_2024 = {}
-        for row in cursor.fetchall():
-            routes_by_stop_2024.setdefault(row['stop_id'], set()).add(row['route_id'])
-
-        cursor.execute('''
-            SELECT DISTINCT stop_id, route_id FROM route_stops WHERE feed_year = 2025
-        ''')
-        routes_by_stop_2025 = {}
-        for row in cursor.fetchall():
-            routes_by_stop_2025.setdefault(row['stop_id'], set()).add(row['route_id'])
-
-        all_stop_ids = set(stops_2024.keys()) | set(stops_2025.keys())
-
-        for stop_id in sorted(all_stop_ids):
-            s2024 = stops_2024.get(stop_id)
-            s2025 = stops_2025.get(stop_id)
-
-            stop_2024 = None
-            stop_2025 = None
-            status = 'unchanged'
-            distance_moved = 0.0
-
-            if s2024:
-                stop_2024 = Stop(
-                    stop_id=s2024['stop_id'],
-                    feed_year=2024,
-                    stop_name=s2024['stop_name'],
-                    stop_lat=s2024['stop_lat'],
-                    stop_lon=s2024['stop_lon']
-                )
-
-            if s2025:
-                stop_2025 = Stop(
-                    stop_id=s2025['stop_id'],
-                    feed_year=2025,
-                    stop_name=s2025['stop_name'],
-                    stop_lat=s2025['stop_lat'],
-                    stop_lon=s2025['stop_lon']
-                )
-
-            if stop_id not in stops_2024:
-                status = 'added'
-            elif stop_id not in stops_2025:
-                status = 'removed'
-            else:
-                # Check for relocation
-                if (s2024['stop_lat'] and s2024['stop_lon'] and
-                    s2025['stop_lat'] and s2025['stop_lon']):
-                    distance_moved = haversine_distance(
-                        s2024['stop_lat'], s2024['stop_lon'],
-                        s2025['stop_lat'], s2025['stop_lon']
-                    )
-                    if distance_moved > RELOCATION_THRESHOLD:
-                        status = 'relocated'
-
-                # Check for rename
-                if s2024['stop_name'] != s2025['stop_name']:
-                    status = 'renamed' if status == 'unchanged' else status
-
-            # Get routes that serve this stop (union of both feeds)
-            routes_2024 = routes_by_stop_2024.get(stop_id, set())
-            routes_2025 = routes_by_stop_2025.get(stop_id, set())
-            routes = sorted(routes_2024 | routes_2025)
-
-            comparisons.append(StopComparison(
-                stop_id=stop_id,
-                status=status,
-                stop_2024=stop_2024,
-                stop_2025=stop_2025,
-                distance_moved=distance_moved,
-                routes=routes
-            ))
-
-    return comparisons
-
-
-def get_route_shapes_geojson(route_id: str) -> Dict:
+def get_route_shapes_geojson(db_path: str, route_id: str) -> Dict:
     """Get GeoJSON feature collection for a route's shapes."""
-    with get_db() as conn:
+    with get_db(db_path) as conn:
         cursor = conn.cursor()
 
         features = []
 
-        for year, color in [(2024, '#3388ff'), (2025, '#33cc33')]:
+        for year, color in [(FEED_A, '#3388ff'), (FEED_B, '#33cc33')]:
             cursor.execute('''
                 SELECT DISTINCT sh.shape_id, sh.geojson
                 FROM route_shapes rs

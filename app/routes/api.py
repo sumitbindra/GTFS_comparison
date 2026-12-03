@@ -1,11 +1,10 @@
 """API routes for JSON data."""
 from flask import Blueprint, jsonify
 
+from ..models.gtfs_models import ALL_TRIPS
 from ..services.comparison_engine import (
-    get_comparison_summary,
-    get_routes_comparison,
+    get_comparison,
     get_route_detail,
-    get_stops_comparison,
     get_route_shapes_geojson
 )
 from ..services.comparison_manager import get_active_comparison, get_active_db_path
@@ -23,6 +22,17 @@ def check_active_comparison():
     return None
 
 
+def _typical_days(service_days):
+    return {
+        day: {
+            'date': sd.date.isoformat() if sd.date else None,
+            'trips': sd.trips,
+            'service_ids': list(sd.service_ids)
+        }
+        for day, sd in service_days.items()
+    }
+
+
 @api_bp.route('/summary')
 def api_summary():
     """Get comparison summary as JSON."""
@@ -33,7 +43,8 @@ def api_summary():
     db_path = get_active_db_path()
     label1, label2 = get_feed_labels(db_path)
 
-    summary = get_comparison_summary()
+    comparison = get_comparison(db_path)
+    summary = comparison.summary
     return jsonify({
         'routes_added': summary.routes_added,
         'routes_removed': summary.routes_removed,
@@ -45,6 +56,12 @@ def api_summary():
         'stops_renamed': summary.stops_renamed,
         'total_trips_2024': summary.total_trips_2024,
         'total_trips_2025': summary.total_trips_2025,
+        'trip_basis': summary.trip_basis,
+        'trips': {day: summary.trips[day].to_dict() for day in comparison.day_types},
+        'typical_days': {
+            'feed_1': _typical_days(summary.service_days_a),
+            'feed_2': _typical_days(summary.service_days_b)
+        },
         'label1': label1,
         'label2': label2
     })
@@ -57,16 +74,20 @@ def api_routes():
     if error_response:
         return error_response
 
-    routes = get_routes_comparison()
+    comparison = get_comparison(get_active_db_path())
     result = []
 
-    for r in routes:
+    for r in comparison.routes:
+        raw = r.trips[ALL_TRIPS]
         route_data = {
             'route_id': r.route_id,
             'status': r.status,
-            'trips_2024': r.trips_2024,
-            'trips_2025': r.trips_2025,
-            'trip_change_pct': round(r.trip_change_pct, 1),
+            'change_reasons': r.change_reasons,
+            'trips': {day: r.trips[day].to_dict() for day in comparison.day_types},
+            # Raw trips.txt rows, kept for existing API users
+            'trips_2024': raw.a,
+            'trips_2025': raw.b,
+            'trip_change_pct': round(raw.change_pct, 1) if raw.change_pct is not None else 0.0,
             'stops_added_count': len(r.stops_added),
             'stops_removed_count': len(r.stops_removed),
             'name_changed': r.name_changed
@@ -98,7 +119,7 @@ def api_route_detail(route_id):
     if error_response:
         return error_response
 
-    detail = get_route_detail(route_id)
+    detail = get_route_detail(get_active_db_path(), route_id)
 
     if not detail:
         return jsonify({'error': 'Route not found'}), 404
@@ -113,7 +134,7 @@ def api_route_shapes(route_id):
     if error_response:
         return error_response
 
-    geojson = get_route_shapes_geojson(route_id)
+    geojson = get_route_shapes_geojson(get_active_db_path(), route_id)
     return jsonify(geojson)
 
 
@@ -124,13 +145,14 @@ def api_stops():
     if error_response:
         return error_response
 
-    stops = get_stops_comparison()
+    stops = get_comparison(get_active_db_path()).stops
     result = []
 
     for s in stops:
         stop_data = {
             'stop_id': s.stop_id,
             'status': s.status,
+            'renamed': s.renamed,
             'distance_moved': round(s.distance_moved, 1) if s.distance_moved else 0
         }
 
