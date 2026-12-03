@@ -45,6 +45,7 @@ def api_summary():
 
     comparison = get_comparison(db_path)
     summary = comparison.summary
+    raw_trips = summary.trips[ALL_TRIPS]
     return jsonify({
         'routes_added': summary.routes_added,
         'routes_removed': summary.routes_removed,
@@ -54,13 +55,14 @@ def api_summary():
         'stops_removed': summary.stops_removed,
         'stops_relocated': summary.stops_relocated,
         'stops_renamed': summary.stops_renamed,
-        'total_trips_2024': summary.total_trips_2024,
-        'total_trips_2025': summary.total_trips_2025,
+        # Raw trips.txt rows in each feed
+        'total_trips_a': raw_trips.a,
+        'total_trips_b': raw_trips.b,
         'trip_basis': summary.trip_basis,
         'trips': {day: summary.trips[day].to_dict() for day in comparison.day_types},
         'typical_days': {
-            'feed_1': _typical_days(summary.service_days_a),
-            'feed_2': _typical_days(summary.service_days_b)
+            'a': _typical_days(summary.service_days_a),
+            'b': _typical_days(summary.service_days_b)
         },
         'label1': label1,
         'label2': label2
@@ -84,28 +86,22 @@ def api_routes():
             'status': r.status,
             'change_reasons': r.change_reasons,
             'trips': {day: r.trips[day].to_dict() for day in comparison.day_types},
-            # Raw trips.txt rows, kept for existing API users
-            'trips_2024': raw.a,
-            'trips_2025': raw.b,
-            'trip_change_pct': round(raw.change_pct, 1) if raw.change_pct is not None else 0.0,
+            # Raw trips.txt rows in each feed
+            'trips_a': raw.a,
+            'trips_b': raw.b,
+            'trip_change_pct': round(raw.change_pct, 1) if raw.change_pct is not None else None,
             'stops_added_count': len(r.stops_added),
             'stops_removed_count': len(r.stops_removed),
             'name_changed': r.name_changed
         }
 
-        if r.route_2024:
-            route_data['route_2024'] = {
-                'route_short_name': r.route_2024.route_short_name,
-                'route_long_name': r.route_2024.route_long_name,
-                'display_name': r.route_2024.display_name
-            }
-
-        if r.route_2025:
-            route_data['route_2025'] = {
-                'route_short_name': r.route_2025.route_short_name,
-                'route_long_name': r.route_2025.route_long_name,
-                'display_name': r.route_2025.display_name
-            }
+        for key, route in (('route_a', r.route_a), ('route_b', r.route_b)):
+            if route:
+                route_data[key] = {
+                    'route_short_name': route.route_short_name,
+                    'route_long_name': route.route_long_name,
+                    'display_name': route.display_name
+                }
 
         result.append(route_data)
 
@@ -156,19 +152,13 @@ def api_stops():
             'distance_moved': round(s.distance_moved, 1) if s.distance_moved else 0
         }
 
-        if s.stop_2024:
-            stop_data['stop_2024'] = {
-                'stop_name': s.stop_2024.stop_name,
-                'stop_lat': s.stop_2024.stop_lat,
-                'stop_lon': s.stop_2024.stop_lon
-            }
-
-        if s.stop_2025:
-            stop_data['stop_2025'] = {
-                'stop_name': s.stop_2025.stop_name,
-                'stop_lat': s.stop_2025.stop_lat,
-                'stop_lon': s.stop_2025.stop_lon
-            }
+        for key, stop in (('stop_a', s.stop_a), ('stop_b', s.stop_b)):
+            if stop:
+                stop_data[key] = {
+                    'stop_name': stop.stop_name,
+                    'stop_lat': stop.stop_lat,
+                    'stop_lon': stop.stop_lon
+                }
 
         result.append(stop_data)
 

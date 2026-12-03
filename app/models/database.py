@@ -1,67 +1,37 @@
-"""SQLite database schema and connection management."""
+"""SQLite schema and access for comparison databases (one file per comparison)."""
 import sqlite3
 import os
 from contextlib import contextmanager
-from typing import Optional, Tuple
-
-from flask import g, has_app_context
+from typing import Tuple
 
 
-# Default database path (used for legacy support)
-BASE_DIR = os.path.dirname(os.path.dirname(os.path.dirname(__file__)))
-DEFAULT_DATABASE_PATH = os.path.join(BASE_DIR, 'data', 'gtfs_comparison.db')
-
-# A comparison stores its two feeds under these feed_year values: FEED_A is the
-# first ("Before") feed and FEED_B the second, whatever dates they actually cover.
+# Every table holds both feeds of a comparison, told apart by the feed_year column:
+# FEED_A is the first ("Before") feed and FEED_B the second. The column name and
+# the values 2024 and 2025 are only storage, kept so existing comparison files
+# still open; they say nothing about the dates a feed covers.
 FEED_A = 2024
 FEED_B = 2025
 
 # Weekday columns of calendar.txt, in date.weekday() order.
 CALENDAR_DAYS = ('monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday')
 
-FEED_TABLES = ['routes', 'stops', 'trips', 'trip_stops', 'shapes', 'route_shapes', 'route_stops',
-               'calendar', 'calendar_dates']
-
-
-def get_connection(db_path: Optional[str] = None):
-    """Get a database connection."""
-    path = db_path or _get_active_db_path() or DEFAULT_DATABASE_PATH
-    conn = sqlite3.connect(path)
-    conn.row_factory = sqlite3.Row
-    return conn
-
-
-def _get_active_db_path() -> Optional[str]:
-    """Get active database path from Flask g or comparison manager."""
-    if has_app_context():
-        # Check if there's a path stored in g
-        if hasattr(g, 'db_path') and g.db_path:
-            return g.db_path
-        # Try to get from comparison manager
-        try:
-            from ..services.comparison_manager import get_active_db_path
-            return get_active_db_path()
-        except (ImportError, RuntimeError):
-            pass
-    return None
-
 
 @contextmanager
-def get_db(db_path: Optional[str] = None):
-    """Context manager for database connections."""
-    conn = get_connection(db_path)
+def get_db(db_path: str):
+    """Open a comparison database; rows can be read by column name."""
+    conn = sqlite3.connect(db_path)
+    conn.row_factory = sqlite3.Row
     try:
         yield conn
     finally:
         conn.close()
 
 
-def init_db(db_path: Optional[str] = None):
-    """Initialize the database schema."""
-    path = db_path or _get_active_db_path() or DEFAULT_DATABASE_PATH
-    os.makedirs(os.path.dirname(path), exist_ok=True)
+def init_db(db_path: str):
+    """Create the tables of a comparison database."""
+    os.makedirs(os.path.dirname(db_path) or '.', exist_ok=True)
 
-    with get_db(path) as conn:
+    with get_db(db_path) as conn:
         cursor = conn.cursor()
 
         # Routes table
@@ -117,19 +87,6 @@ def init_db(db_path: Optional[str] = None):
                 shape_id TEXT,
                 wheelchair_accessible INTEGER,
                 bikes_allowed INTEGER,
-                UNIQUE(feed_year, trip_id)
-            )
-        ''')
-
-        # Trip stop sequences (aggregated from stop_times)
-        cursor.execute('''
-            CREATE TABLE IF NOT EXISTS trip_stops (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                feed_year INTEGER NOT NULL,
-                trip_id TEXT NOT NULL,
-                stop_sequence TEXT NOT NULL,
-                first_departure TEXT,
-                last_arrival TEXT,
                 UNIQUE(feed_year, trip_id)
             )
         ''')
@@ -199,7 +156,7 @@ def init_db(db_path: Optional[str] = None):
             )
         ''')
 
-        # Metadata table (for tracking load status and labels)
+        # Metadata table (comparison name and feed labels)
         cursor.execute('''
             CREATE TABLE IF NOT EXISTS metadata (
                 key TEXT PRIMARY KEY,
@@ -222,44 +179,7 @@ def init_db(db_path: Optional[str] = None):
         conn.commit()
 
 
-def is_loaded(feed_year, db_path: Optional[str] = None):
-    """Check if a feed year has been loaded."""
-    with get_db(db_path) as conn:
-        cursor = conn.cursor()
-        cursor.execute('SELECT value FROM metadata WHERE key = ?', (f'loaded_{feed_year}',))
-        result = cursor.fetchone()
-        return result is not None and result['value'] == 'true'
-
-
-def mark_loaded(feed_year, db_path: Optional[str] = None):
-    """Mark a feed year as loaded."""
-    with get_db(db_path) as conn:
-        cursor = conn.cursor()
-        cursor.execute('INSERT OR REPLACE INTO metadata (key, value) VALUES (?, ?)',
-                      (f'loaded_{feed_year}', 'true'))
-        conn.commit()
-
-
-def clear_feed(feed_year, db_path: Optional[str] = None):
-    """Clear all data for a specific feed year."""
-    with get_db(db_path) as conn:
-        cursor = conn.cursor()
-        for table in FEED_TABLES:
-            cursor.execute(f'DELETE FROM {table} WHERE feed_year = ?', (feed_year,))
-        cursor.execute('DELETE FROM metadata WHERE key = ?', (f'loaded_{feed_year}',))
-        conn.commit()
-
-
-def clear_all_data(db_path: Optional[str] = None):
-    """Clear all data from the database."""
-    with get_db(db_path) as conn:
-        cursor = conn.cursor()
-        for table in FEED_TABLES + ['metadata']:
-            cursor.execute(f'DELETE FROM {table}')
-        conn.commit()
-
-
-def set_feed_labels(label1: str, label2: str, db_path: Optional[str] = None):
+def set_feed_labels(label1: str, label2: str, db_path: str):
     """Store custom labels for feeds in metadata."""
     with get_db(db_path) as conn:
         cursor = conn.cursor()
@@ -270,7 +190,7 @@ def set_feed_labels(label1: str, label2: str, db_path: Optional[str] = None):
         conn.commit()
 
 
-def get_feed_labels(db_path: Optional[str] = None) -> Tuple[str, str]:
+def get_feed_labels(db_path: str) -> Tuple[str, str]:
     """Get custom labels for feeds from metadata."""
     with get_db(db_path) as conn:
         cursor = conn.cursor()
@@ -285,7 +205,7 @@ def get_feed_labels(db_path: Optional[str] = None) -> Tuple[str, str]:
     return label1, label2
 
 
-def set_comparison_name(name: str, db_path: Optional[str] = None):
+def set_comparison_name(name: str, db_path: str):
     """Store comparison name in metadata."""
     with get_db(db_path) as conn:
         cursor = conn.cursor()
@@ -294,7 +214,7 @@ def set_comparison_name(name: str, db_path: Optional[str] = None):
         conn.commit()
 
 
-def get_comparison_name(db_path: Optional[str] = None) -> str:
+def get_comparison_name(db_path: str) -> str:
     """Get comparison name from metadata."""
     with get_db(db_path) as conn:
         cursor = conn.cursor()

@@ -9,13 +9,8 @@ class Config:
     DEBUG = False
     TESTING = False
 
-    # Upload settings
-    MAX_CONTENT_LENGTH = 200 * 1024 * 1024  # 200MB limit
-
-    # Folder paths
-    BASE_DIR = os.path.dirname(os.path.dirname(__file__))
-    UPLOAD_FOLDER = os.path.join(BASE_DIR, 'uploads')
-    DATA_FOLDER = os.path.join(BASE_DIR, 'data')
+    # Largest upload accepted: both feeds together
+    MAX_CONTENT_LENGTH = 200 * 1024 * 1024
 
 
 class DevelopmentConfig(Config):

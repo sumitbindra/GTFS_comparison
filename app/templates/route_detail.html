@@ -36,8 +36,8 @@
 {% endif %}
 
 <div class="route-info-grid">
-    {% for feed_route, trip_key, stops, label in [(route.route_2024, 'a', route.stops_2024, label1),
-                                                  (route.route_2025, 'b', route.stops_2025, label2)] %}
+    {% for feed_route, trip_key, stops, label in [(route.route_a, 'a', route.stops_a, label1),
+                                                  (route.route_b, 'b', route.stops_b, label2)] %}
     <div class="route-info-card">
         <h3>{{ label }} Feed</h3>
         {% if feed_route %}
@@ -88,8 +88,8 @@
     <label><input type="checkbox" id="show-removed" checked> <span class="dot red"></span> Removed ({{ route.stops_removed|length }})</label>
     <label><input type="checkbox" id="show-relocated" checked> <span class="dot orange"></span> Relocated ({{ route.stops_relocated|length }})</label>
     <label><input type="checkbox" id="show-renamed"> <span class="dot blue"></span> Renamed ({{ route.stops_renamed|length }})</label>
-    <label><input type="checkbox" id="show-all-2024"> <span class="dot outline-blue"></span> All {{ label1 }} ({{ route.stops_2024|length }})</label>
-    <label><input type="checkbox" id="show-all-2025"> <span class="dot outline-green"></span> All {{ label2 }} ({{ route.stops_2025|length }})</label>
+    <label><input type="checkbox" id="show-all-a"> <span class="dot outline-blue"></span> All {{ label1 }} ({{ route.stops_a|length }})</label>
+    <label><input type="checkbox" id="show-all-b"> <span class="dot outline-green"></span> All {{ label2 }} ({{ route.stops_b|length }})</label>
 </div>
 <div id="route-map"></div>
 
@@ -152,12 +152,29 @@ document.addEventListener('DOMContentLoaded', function() {
     const label1 = {{ label1 | tojson }};
     const label2 = {{ label2 | tojson }};
 
-    // Initialize map centered on Vancouver
-    const map = L.map('route-map').setView([49.2827, -123.1207], 11);
+    const map = L.map('route-map');
 
     L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
         attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
     }).addTo(map);
+
+    // Stop data from server
+    const stopsAdded = {{ route.stops_added | tojson }};
+    const stopsRemoved = {{ route.stops_removed | tojson }};
+    const stopsRelocated = {{ route.stops_relocated | tojson }};
+    const stopsRenamed = {{ route.stops_renamed | tojson }};
+    const stopsAllA = {{ route.stops_a | tojson }};
+    const stopsAllB = {{ route.stops_b | tojson }};
+
+    // Zoom to the route's stops now, and to its shapes too once they load
+    const routeBounds = L.latLngBounds(stopsAllA.concat(stopsAllB)
+        .filter(stop => stop.stop_lat && stop.stop_lon)
+        .map(stop => [stop.stop_lat, stop.stop_lon]));
+    if (routeBounds.isValid()) {
+        map.fitBounds(routeBounds, { padding: [20, 20], maxZoom: 16 });
+    } else {
+        map.fitWorld();
+    }
 
     // Fetch route shapes
     fetch('/api/shapes/' + encodeURIComponent(routeId))
@@ -173,23 +190,14 @@ document.addEventListener('DOMContentLoaded', function() {
                         };
                     },
                     onEachFeature: function(feature, layer) {
-                        const yearLabel = feature.properties.year === 2024 ? label1 : label2;
-                        layer.bindPopup('Feed: ' + escapeHtml(yearLabel));
+                        const feedLabel = feature.properties.feed === 'a' ? label1 : label2;
+                        layer.bindPopup('Feed: ' + escapeHtml(feedLabel));
                     }
                 }).addTo(map);
 
-                // Fit map to route bounds
-                map.fitBounds(geoLayer.getBounds(), { padding: [20, 20] });
+                map.fitBounds(routeBounds.extend(geoLayer.getBounds()), { padding: [20, 20], maxZoom: 16 });
             }
         });
-
-    // Stop data from server
-    const stopsAdded = {{ route.stops_added | tojson }};
-    const stopsRemoved = {{ route.stops_removed | tojson }};
-    const stopsRelocated = {{ route.stops_relocated | tojson }};
-    const stopsRenamed = {{ route.stops_renamed | tojson }};
-    const stopsAll2024 = {{ route.stops_2024 | tojson }};
-    const stopsAll2025 = {{ route.stops_2025 | tojson }};
 
     // Layer groups for each status
     const layers = {
@@ -197,17 +205,15 @@ document.addEventListener('DOMContentLoaded', function() {
         removed: L.layerGroup().addTo(map),
         relocated: L.layerGroup().addTo(map),
         renamed: L.layerGroup(),  // Not added by default
-        all2024: L.layerGroup(),  // Not added by default
-        all2025: L.layerGroup()   // Not added by default
+        allA: L.layerGroup(),     // Not added by default
+        allB: L.layerGroup()      // Not added by default
     };
 
     const colors = {
         added: { fill: '#33cc33', stroke: '#228822' },
         removed: { fill: '#ff4444', stroke: '#cc2222' },
         relocated: { fill: '#ff9900', stroke: '#cc7700' },
-        renamed: { fill: '#3388ff', stroke: '#2266cc' },
-        all2024: { fill: '#888888', stroke: '#666666' },
-        all2025: { fill: '#bbbbbb', stroke: '#999999' }
+        renamed: { fill: '#3388ff', stroke: '#2266cc' }
     };
 
     // Add markers for added stops
@@ -273,8 +279,8 @@ document.addEventListener('DOMContentLoaded', function() {
         }
     });
 
-    // Add markers for all 2024 stops (outline only)
-    stopsAll2024.forEach(stop => {
+    // Add markers for all of feed A's stops (outline only)
+    stopsAllA.forEach(stop => {
         if (stop.stop_lat && stop.stop_lon) {
             const marker = L.circleMarker([stop.stop_lat, stop.stop_lon], {
                 radius: 6,
@@ -284,12 +290,12 @@ document.addEventListener('DOMContentLoaded', function() {
                 opacity: 0.8,
                 fillOpacity: 0
             }).bindPopup('<strong>' + escapeHtml(label1) + ':</strong> ' + escapeHtml(stop.stop_name));
-            layers.all2024.addLayer(marker);
+            layers.allA.addLayer(marker);
         }
     });
 
-    // Add markers for all 2025 stops (outline only)
-    stopsAll2025.forEach(stop => {
+    // Add markers for all of feed B's stops (outline only)
+    stopsAllB.forEach(stop => {
         if (stop.stop_lat && stop.stop_lon) {
             const marker = L.circleMarker([stop.stop_lat, stop.stop_lon], {
                 radius: 6,
@@ -299,7 +305,7 @@ document.addEventListener('DOMContentLoaded', function() {
                 opacity: 0.8,
                 fillOpacity: 0
             }).bindPopup('<strong>' + escapeHtml(label2) + ':</strong> ' + escapeHtml(stop.stop_name));
-            layers.all2025.addLayer(marker);
+            layers.allB.addLayer(marker);
         }
     });
 
@@ -316,11 +322,11 @@ document.addEventListener('DOMContentLoaded', function() {
     document.getElementById('show-renamed').addEventListener('change', function() {
         this.checked ? map.addLayer(layers.renamed) : map.removeLayer(layers.renamed);
     });
-    document.getElementById('show-all-2024').addEventListener('change', function() {
-        this.checked ? map.addLayer(layers.all2024) : map.removeLayer(layers.all2024);
+    document.getElementById('show-all-a').addEventListener('change', function() {
+        this.checked ? map.addLayer(layers.allA) : map.removeLayer(layers.allA);
     });
-    document.getElementById('show-all-2025').addEventListener('change', function() {
-        this.checked ? map.addLayer(layers.all2025) : map.removeLayer(layers.all2025);
+    document.getElementById('show-all-b').addEventListener('change', function() {
+        this.checked ? map.addLayer(layers.allB) : map.removeLayer(layers.allB);
     });
 });
 </script>

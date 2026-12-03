@@ -54,7 +54,7 @@ function initDropZones() {
             const files = e.dataTransfer.files;
             if (files.length > 0) {
                 const file = files[0];
-                if (file.name.endsWith('.zip')) {
+                if (file.name.toLowerCase().endsWith('.zip')) {
                     input.files = files;
                     updateFileInfo(zone, file);
                 } else {
@@ -108,6 +108,18 @@ function initUploadForm() {
     form.addEventListener('submit', function(e) {
         e.preventDefault();
 
+        // The server refuses uploads over its limit before it can say why, so check here first
+        const limit = Number(form.dataset.maxUploadBytes);
+        const total = ['file1', 'file2'].reduce(function(sum, id) {
+            const input = document.getElementById(id);
+            return sum + (input.files.length > 0 ? input.files[0].size : 0);
+        }, 0);
+        if (limit && total > limit) {
+            showError('These files are ' + formatFileSize(total) + ' together, over the upload limit of ' +
+                      formatFileSize(limit) + '.');
+            return;
+        }
+
         const formData = new FormData(form);
         submitBtn.disabled = true;
         submitBtn.textContent = 'Uploading...';
@@ -120,15 +132,18 @@ function initUploadForm() {
             body: formData
         })
         .then(function(response) {
-            return response.json().then(function(data) {
-                return { status: response.status, data: data };
+            // An error page that isn't JSON (e.g. from a proxy) still gets a readable message
+            return response.json().catch(function() {
+                return { error: response.status === 413
+                    ? 'These files are too large to upload.'
+                    : 'Upload failed (server error ' + response.status + ').' };
             });
         })
-        .then(function(result) {
-            if (result.data.success) {
-                window.location.href = result.data.redirect;
+        .then(function(data) {
+            if (data.success) {
+                window.location.href = data.redirect;
             } else {
-                showError(result.data.error || 'Upload failed');
+                showError(data.error || 'Upload failed');
                 submitBtn.disabled = false;
                 submitBtn.textContent = 'Run Comparison';
             }

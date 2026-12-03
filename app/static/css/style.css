@@ -89,10 +89,6 @@ h3 {
     margin-top: 1rem;
 }
 
-.trips-stats {
-    grid-template-columns: repeat(3, 1fr);
-}
-
 .stat {
     text-align: center;
     padding: 0.75rem;
@@ -413,17 +409,6 @@ tr:hover {
 .legend-color.blue { background: #3388ff; }
 .legend-color.green { background: #33cc33; }
 
-.legend-marker {
-    width: 12px;
-    height: 12px;
-    border-radius: 50%;
-}
-
-.legend-marker.green-marker { background: #33cc33; border: 2px solid #228822; }
-.legend-marker.red-marker { background: #ff4444; border: 2px solid #cc2222; }
-.legend-marker.orange-marker { background: #ff9900; border: 2px solid #cc7700; }
-.legend-marker.blue-marker { background: #3388ff; border: 2px solid #2266cc; }
-
 /* Stops list */
 .stops-list {
     display: grid;
@@ -446,23 +431,7 @@ tr:hover {
     font-size: 0.85rem;
 }
 
-/* Stats bar */
-.stats-bar {
-    background: white;
-    padding: 1rem;
-    border-radius: 8px;
-    margin-bottom: 1rem;
-    display: flex;
-    gap: 2rem;
-    flex-wrap: wrap;
-}
-
-.stat-item {
-    display: flex;
-    align-items: center;
-    gap: 0.5rem;
-}
-
+/* Colored dots in map controls */
 .dot {
     width: 12px;
     height: 12px;

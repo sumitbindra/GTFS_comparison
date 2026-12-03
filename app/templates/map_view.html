@@ -70,8 +70,8 @@
             {% for stop in stops %}
             <tr class="status-{{ stop.status }}">
                 <td>{{ stop.stop_id }}</td>
-                <td>{{ stop.stop_2024.stop_name if stop.stop_2024 else '-' }}</td>
-                <td>{{ stop.stop_2025.stop_name if stop.stop_2025 else '-' }}</td>
+                <td>{{ stop.stop_a.stop_name if stop.stop_a else '-' }}</td>
+                <td>{{ stop.stop_b.stop_name if stop.stop_b else '-' }}</td>
                 <td><span class="status-badge {{ stop.status }}">{{ stop.status }}</span></td>
                 <td>{% if stop.distance_moved > 0 %}{{ "{:.0f}".format(stop.distance_moved) }}m{% else %}-{% endif %}</td>
                 <td class="routes-cell">
@@ -95,9 +95,9 @@
 document.addEventListener('DOMContentLoaded', function() {
     const label1 = {{ label1 | tojson }};
     const label2 = {{ label2 | tojson }};
+    const networkBounds = {{ network_bounds | tojson }};
 
-    // Initialize map centered on Vancouver
-    const map = L.map('stops-map').setView([49.2827, -123.1207], 11);
+    const map = L.map('stops-map');
 
     L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
         attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
@@ -105,6 +105,7 @@ document.addEventListener('DOMContentLoaded', function() {
 
     // Stop data from server
     const stops = {{ stops | tojson }};
+    const markerPositions = [];
 
     // Layer groups for each status
     const layers = {
@@ -128,17 +129,18 @@ document.addEventListener('DOMContentLoaded', function() {
 
         // Determine coordinates
         let lat, lon, name;
-        if (status === 'added' && stop.stop_2025) {
-            lat = stop.stop_2025.stop_lat;
-            lon = stop.stop_2025.stop_lon;
-            name = stop.stop_2025.stop_name;
-        } else if (stop.stop_2024) {
-            lat = stop.stop_2024.stop_lat;
-            lon = stop.stop_2024.stop_lon;
-            name = stop.stop_2024.stop_name;
+        if (status === 'added' && stop.stop_b) {
+            lat = stop.stop_b.stop_lat;
+            lon = stop.stop_b.stop_lon;
+            name = stop.stop_b.stop_name;
+        } else if (stop.stop_a) {
+            lat = stop.stop_a.stop_lat;
+            lon = stop.stop_a.stop_lon;
+            name = stop.stop_a.stop_name;
         }
 
         if (lat && lon) {
+            markerPositions.push([lat, lon]);
             const marker = L.circleMarker([lat, lon], {
                 radius: 6,
                 fillColor: colors[status].fill,
@@ -154,9 +156,9 @@ document.addEventListener('DOMContentLoaded', function() {
             if (stop.distance_moved > 0) {
                 popup += '<br>Moved: ' + Math.round(stop.distance_moved) + 'm';
             }
-            if (stop.renamed && stop.stop_2024 && stop.stop_2025) {
-                popup += '<br>Old name (' + escapeHtml(label1) + '): ' + escapeHtml(stop.stop_2024.stop_name);
-                popup += '<br>New name (' + escapeHtml(label2) + '): ' + escapeHtml(stop.stop_2025.stop_name);
+            if (stop.renamed && stop.stop_a && stop.stop_b) {
+                popup += '<br>Old name (' + escapeHtml(label1) + '): ' + escapeHtml(stop.stop_a.stop_name);
+                popup += '<br>New name (' + escapeHtml(label2) + '): ' + escapeHtml(stop.stop_b.stop_name);
             }
             if (stop.routes && stop.routes.length > 0) {
                 popup += '<br><strong>Routes:</strong> ';
@@ -169,6 +171,15 @@ document.addEventListener('DOMContentLoaded', function() {
             layers[status].addLayer(marker);
         }
     });
+
+    // Zoom to the changed stops; with none, show the whole network
+    if (markerPositions.length > 0) {
+        map.fitBounds(markerPositions, { padding: [20, 20], maxZoom: 16 });
+    } else if (networkBounds) {
+        map.fitBounds(networkBounds);
+    } else {
+        map.fitWorld();
+    }
 
     // Toggle controls
     document.getElementById('show-added').addEventListener('change', function() {

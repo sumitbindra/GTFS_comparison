@@ -106,21 +106,6 @@ def get_comparison(db_path: str) -> Comparison:
     return comparison
 
 
-def get_comparison_summary(db_path: str) -> ComparisonSummary:
-    """Get overall comparison summary statistics."""
-    return get_comparison(db_path).summary
-
-
-def get_routes_comparison(db_path: str) -> List[RouteComparison]:
-    """Get detailed comparison of all routes."""
-    return get_comparison(db_path).routes
-
-
-def get_stops_comparison(db_path: str) -> List[StopComparison]:
-    """Get comparison of all stops."""
-    return get_comparison(db_path).stops
-
-
 def _build_comparison(db_path: str) -> Comparison:
     feeds = (FEED_A, FEED_B)
     routes = {feed: {} for feed in feeds}
@@ -135,7 +120,6 @@ def _build_comparison(db_path: str) -> Comparison:
             if row['feed_year'] in routes:
                 routes[row['feed_year']][row['route_id']] = Route(
                     route_id=row['route_id'],
-                    feed_year=row['feed_year'],
                     route_short_name=row['route_short_name'],
                     route_long_name=row['route_long_name'],
                     route_desc=row['route_desc'],
@@ -148,7 +132,6 @@ def _build_comparison(db_path: str) -> Comparison:
             if row['feed_year'] in stops:
                 stops[row['feed_year']][row['stop_id']] = Stop(
                     stop_id=row['stop_id'],
-                    feed_year=row['feed_year'],
                     stop_name=row['stop_name'],
                     stop_lat=row['stop_lat'],
                     stop_lon=row['stop_lon']
@@ -224,8 +207,8 @@ def _build_comparison(db_path: str) -> Comparison:
         route_results.append(RouteComparison(
             route_id=route_id,
             status=status,
-            route_2024=route_a,
-            route_2025=route_b,
+            route_a=route_a,
+            route_b=route_b,
             trips=trips,
             stops_added=stops_added,
             stops_removed=stops_removed,
@@ -242,8 +225,8 @@ def _build_comparison(db_path: str) -> Comparison:
         stop_results.append(StopComparison(
             stop_id=stop_id,
             status=status,
-            stop_2024=stop_a,
-            stop_2025=stop_b,
+            stop_a=stop_a,
+            stop_b=stop_b,
             distance_moved=distance,
             routes=sorted(served_by),
             renamed=renamed
@@ -279,7 +262,7 @@ def _trips_changed(trips: TripCount) -> bool:
 
 
 def classify_stop(stop_a: Optional[Stop], stop_b: Optional[Stop]) -> Tuple[str, float, bool]:
-    """Return (status, meters moved, renamed) for a stop in the first and second feed.
+    """Return (status, meters moved, renamed) for a stop in feed A and feed B.
 
     A stop that moved more than RELOCATION_THRESHOLD is 'relocated' even if it was
     also renamed (renamed is then True), so every stop has exactly one status.
@@ -300,6 +283,17 @@ def classify_stop(stop_a: Optional[Stop], stop_b: Optional[Stop]) -> Tuple[str, 
     if renamed:
         return 'renamed', distance, True
     return 'unchanged', distance, False
+
+
+def stop_bounds(stops: List[StopComparison]) -> Optional[List[List[float]]]:
+    """Return [[south, west], [north, east]] around the stops in either feed, to zoom a map to."""
+    points = [(stop.stop_lat, stop.stop_lon)
+              for comparison in stops for stop in (comparison.stop_a, comparison.stop_b)
+              if stop and stop.stop_lat and stop.stop_lon]
+    if not points:
+        return None
+    lats, lons = zip(*points)
+    return [[min(lats), min(lons)], [max(lats), max(lons)]]
 
 
 def _typical_service_days(conn, feed: int, trips_by_service: Counter) -> Optional[Dict[str, ServiceDay]]:
@@ -412,16 +406,16 @@ def get_route_detail(db_path: str, route_id: str) -> Optional[Dict]:
         'route_id': route_id,
         'status': route.status,
         'change_reasons': list(route.change_reasons),
-        'route_2024': asdict(route.route_2024) if route.route_2024 else None,
-        'route_2025': asdict(route.route_2025) if route.route_2025 else None,
+        'route_a': asdict(route.route_a) if route.route_a else None,
+        'route_b': asdict(route.route_b) if route.route_b else None,
         'trips': {day: route.trips[day].to_dict() for day in comparison.day_types},
-        # Raw trips.txt rows, kept for the JSON API
-        'trips_2024': route.trips[ALL_TRIPS].a,
-        'trips_2025': route.trips[ALL_TRIPS].b,
+        # Raw trips.txt rows, for the JSON API
+        'trips_a': route.trips[ALL_TRIPS].a,
+        'trips_b': route.trips[ALL_TRIPS].b,
     }
 
     with get_db(db_path) as conn:
-        for feed, suffix in ((FEED_A, '2024'), (FEED_B, '2025')):
+        for feed, suffix in ((FEED_A, 'a'), (FEED_B, 'b')):
             # Stops served by this route, with their info
             rows = conn.execute('''
                 SELECT s.stop_id, s.stop_name, s.stop_lat, s.stop_lon
@@ -443,8 +437,8 @@ def get_route_detail(db_path: str, route_id: str) -> Optional[Dict]:
                 {'shape_id': row['shape_id'], 'geojson': json.loads(row['geojson'])} for row in rows
             ]
 
-    stops_a = {s['stop_id']: s for s in result['stops_2024']}
-    stops_b = {s['stop_id']: s for s in result['stops_2025']}
+    stops_a = {s['stop_id']: s for s in result['stops_a']}
+    stops_b = {s['stop_id']: s for s in result['stops_b']}
     result['stops_added'] = [s for stop_id, s in stops_b.items() if stop_id not in stops_a]
     result['stops_removed'] = [s for stop_id, s in stops_a.items() if stop_id not in stops_b]
     result['stops_relocated'] = []
@@ -472,19 +466,19 @@ def get_route_detail(db_path: str, route_id: str) -> Optional[Dict]:
 
 
 def get_route_shapes_geojson(db_path: str, route_id: str) -> Dict:
-    """Get GeoJSON feature collection for a route's shapes."""
+    """Get a GeoJSON feature collection of a route's shapes; each feature's 'feed' is 'a' or 'b'."""
     with get_db(db_path) as conn:
         cursor = conn.cursor()
 
         features = []
 
-        for year, color in [(FEED_A, '#3388ff'), (FEED_B, '#33cc33')]:
+        for feed, feed_key, color in [(FEED_A, 'a', '#3388ff'), (FEED_B, 'b', '#33cc33')]:
             cursor.execute('''
                 SELECT DISTINCT sh.shape_id, sh.geojson
                 FROM route_shapes rs
                 JOIN shapes sh ON rs.shape_id = sh.shape_id AND rs.feed_year = sh.feed_year
                 WHERE rs.feed_year = ? AND rs.route_id = ?
-            ''', (year, route_id))
+            ''', (feed, route_id))
 
             for row in cursor.fetchall():
                 geojson = json.loads(row['geojson'])
@@ -492,7 +486,7 @@ def get_route_shapes_geojson(db_path: str, route_id: str) -> Dict:
                     'type': 'Feature',
                     'properties': {
                         'shape_id': row['shape_id'],
-                        'year': year,
+                        'feed': feed_key,
                         'color': color
                     },
                     'geometry': geojson

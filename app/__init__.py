@@ -3,8 +3,9 @@ import os
 import re
 import secrets
 
-from flask import Flask, jsonify, redirect, request, url_for
+from flask import Flask, jsonify, request
 from markupsafe import Markup, escape
+from werkzeug.exceptions import RequestEntityTooLarge
 
 from .config import config
 from .models.gtfs_models import DAY_TYPE_LABELS
@@ -64,10 +65,13 @@ def create_app(config_name=None):
         """Escape text and let it wrap after . _ - / so labels like "feed_2025.zip" fit narrow columns."""
         return Markup(re.sub(r'([._/-])', r'\1<wbr>', str(escape(text))))
 
-    # Redirect old root to landing page
-    @app.route('/old-dashboard')
-    def old_dashboard_redirect():
-        return redirect(url_for('main.index'))
+    @app.errorhandler(RequestEntityTooLarge)
+    def upload_too_large(error):
+        limit_mb = app.config['MAX_CONTENT_LENGTH'] // (1024 * 1024)
+        return jsonify({
+            'error': f'These files are too large to upload: the limit is {limit_mb} MB '
+                     f'for both feeds together.'
+        }), 413
 
     return app
 

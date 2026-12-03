@@ -55,8 +55,8 @@
             <tr class="status-{{ route.status }}" data-status="{{ route.status }}"
                 data-trips='{{ route.trips_table(day_types) | tojson }}'>
                 <td>{{ route.route_id }}</td>
-                <td>{{ route.route_2024.display_name if route.route_2024 else '-' }}</td>
-                <td>{{ route.route_2025.display_name if route.route_2025 else '-' }}</td>
+                <td>{{ route.route_a.display_name if route.route_a else '-' }}</td>
+                <td>{{ route.route_b.display_name if route.route_b else '-' }}</td>
                 <td>
                     <span class="status-badge {{ route.status }}">{{ route.status }}</span>
                     {% if route.change_reasons %}

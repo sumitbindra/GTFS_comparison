@@ -12,7 +12,7 @@
         <div class="landing-section create-section">
             <h2>Create New Comparison</h2>
 
-            <form id="upload-form" class="upload-form">
+            <form id="upload-form" class="upload-form" data-max-upload-bytes="{{ config.MAX_CONTENT_LENGTH }}">
                 <div class="form-group">
                     <label for="comparison-name">Comparison Name *</label>
                     <input type="text" id="comparison-name" name="comparison_name"

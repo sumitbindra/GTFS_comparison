@@ -1,7 +1,7 @@
 """Comparison view routes."""
 from flask import Blueprint, render_template, abort, redirect, url_for
 
-from ..services.comparison_engine import get_comparison, get_route_detail
+from ..services.comparison_engine import get_comparison, get_route_detail, stop_bounds
 from ..services.comparison_manager import get_active_comparison, get_active_db_path
 from ..models.database import get_feed_labels, get_comparison_name
 
@@ -82,6 +82,8 @@ def stops_comparison():
 
     return render_template('map_view.html',
                            stops=changed_stops,
+                           # The map zooms to the changed stops, or to the whole network if none changed
+                           network_bounds=stop_bounds(comparison.stops),
                            summary=comparison.summary,
                            label1=label1,
                            label2=label2,

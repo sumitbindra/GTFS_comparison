@@ -30,7 +30,7 @@ def index():
     # Get list of routes for the dropdown
     route_list = []
     for r in comparison.routes:
-        route_info = r.route_2025 or r.route_2024
+        route_info = r.route_b or r.route_a
         if route_info:
             route_list.append({
                 'route_id': r.route_id,

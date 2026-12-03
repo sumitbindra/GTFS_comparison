@@ -1,8 +1,8 @@
 """Data models for GTFS entities and comparison results.
 
-A comparison holds two feeds. Fields named ..._2024 belong to the first feed and
-..._2025 to the second, whatever dates the feeds actually cover (see FEED_A and
-FEED_B in database.py). TripCount uses a (first feed) and b (second feed).
+A comparison holds two feeds: feed A (the first, "Before") and feed B (the
+second, "After"). Fields ending in _a and _b, and TripCount's a and b, belong to
+those feeds.
 """
 from dataclasses import dataclass, field
 from datetime import date
@@ -24,7 +24,6 @@ DAY_TYPE_LABELS = {
 @dataclass
 class Route:
     route_id: str
-    feed_year: int
     route_short_name: Optional[str] = None
     route_long_name: Optional[str] = None
     route_desc: Optional[str] = None
@@ -42,29 +41,14 @@ class Route:
 @dataclass
 class Stop:
     stop_id: str
-    feed_year: int
     stop_name: Optional[str] = None
     stop_lat: Optional[float] = None
     stop_lon: Optional[float] = None
-    stop_code: Optional[str] = None
-    location_type: Optional[int] = None
-    parent_station: Optional[str] = None
-
-
-@dataclass
-class Trip:
-    trip_id: str
-    route_id: str
-    service_id: str
-    feed_year: int
-    trip_headsign: Optional[str] = None
-    direction_id: Optional[int] = None
-    shape_id: Optional[str] = None
 
 
 @dataclass(frozen=True)
 class TripCount:
-    """Number of trips in the first (a) and second (b) feed."""
+    """Number of trips in feed A (a) and feed B (b)."""
     a: int = 0
     b: int = 0
 
@@ -74,7 +58,7 @@ class TripCount:
 
     @property
     def change_pct(self) -> Optional[float]:
-        """Percentage change, or None when the first feed has no trips."""
+        """Percentage change, or None when feed A has no trips."""
         if self.a == 0:
             return None
         return (self.b - self.a) / self.a * 100
@@ -111,8 +95,8 @@ class RouteComparison:
     """Comparison result for a single route."""
     route_id: str
     status: str  # 'added', 'removed', 'modified', 'unchanged'
-    route_2024: Optional[Route] = None
-    route_2025: Optional[Route] = None
+    route_a: Optional[Route] = None
+    route_b: Optional[Route] = None
     trips: Dict[str, TripCount] = field(default_factory=dict)  # by day type
     stops_added: List[str] = field(default_factory=list)
     stops_removed: List[str] = field(default_factory=list)
@@ -120,7 +104,7 @@ class RouteComparison:
     change_reasons: List[str] = field(default_factory=list)  # why a route is 'modified'
 
     def trips_table(self, day_types) -> Dict[str, List[int]]:
-        """Trips as {day type: [first feed, second feed]}, for the routes table."""
+        """Trips as {day type: [feed A, feed B]}, for the routes table."""
         return {day: [self.trips[day].a, self.trips[day].b] for day in day_types}
 
 
@@ -129,8 +113,8 @@ class StopComparison:
     """Comparison result for a single stop."""
     stop_id: str
     status: str  # 'added', 'removed', 'relocated', 'renamed', 'unchanged'
-    stop_2024: Optional[Stop] = None
-    stop_2025: Optional[Stop] = None
+    stop_a: Optional[Stop] = None
+    stop_b: Optional[Stop] = None
     distance_moved: float = 0.0  # meters
     routes: List[str] = field(default_factory=list)  # route_ids that use this stop
     renamed: bool = False  # name changed; also set on relocated stops
@@ -153,13 +137,3 @@ class ComparisonSummary:
     trips: Dict[str, TripCount] = field(default_factory=dict)  # feed totals by day type
     service_days_a: Dict[str, ServiceDay] = field(default_factory=dict)
     service_days_b: Dict[str, ServiceDay] = field(default_factory=dict)
-
-    @property
-    def total_trips_2024(self) -> int:
-        """Raw trips.txt rows in the first feed (kept for the JSON API)."""
-        return self.trips[ALL_TRIPS].a if ALL_TRIPS in self.trips else 0
-
-    @property
-    def total_trips_2025(self) -> int:
-        """Raw trips.txt rows in the second feed (kept for the JSON API)."""
-        return self.trips[ALL_TRIPS].b if ALL_TRIPS in self.trips else 0

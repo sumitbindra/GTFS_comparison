@@ -1,7 +1,7 @@
 """Upload routes for GTFS file handling."""
 import json
 
-from flask import Blueprint, render_template, request, redirect, url_for, jsonify, Response, session
+from flask import Blueprint, render_template, request, redirect, url_for, jsonify, Response
 
 from ..services import jobs
 from ..services.upload_service import (
@@ -10,7 +10,7 @@ from ..services.upload_service import (
 )
 from ..services.comparison_manager import (
     list_comparisons, comparison_exists, delete_comparison,
-    set_active_comparison, get_active_comparison, sanitize_name
+    set_active_comparison, get_active_comparison, clear_active_comparison, sanitize_name
 )
 
 
@@ -54,7 +54,7 @@ def upload_files():
     if not file1 or not file2:
         return jsonify({'error': 'Both GTFS files are required'}), 400
 
-    if not file1.filename.endswith('.zip') or not file2.filename.endswith('.zip'):
+    if not all(f.filename.lower().endswith('.zip') for f in (file1, file2)):
         return jsonify({'error': 'Files must be ZIP files'}), 400
 
     # Remove uploads abandoned by earlier runs (e.g. the server stopped mid-load)
@@ -69,14 +69,14 @@ def upload_files():
         file2_path = save_uploaded_file(file2, session_id, 'feed2.zip')
 
         # Validate GTFS content
-        valid1, missing1, found1 = validate_gtfs_zip(file1_path)
+        valid1, missing1 = validate_gtfs_zip(file1_path)
         if not valid1:
             cleanup_session(session_id)
             return jsonify({
                 'error': f'First file is not a valid GTFS feed. Missing: {", ".join(missing1)}'
             }), 400
 
-        valid2, missing2, found2 = validate_gtfs_zip(file2_path)
+        valid2, missing2 = validate_gtfs_zip(file2_path)
         if not valid2:
             cleanup_session(session_id)
             return jsonify({
@@ -198,7 +198,7 @@ def api_delete_comparison(name):
 
     # If deleting the active comparison, clear it
     if get_active_comparison() == name:
-        session.pop('active_comparison', None)
+        clear_active_comparison()
 
     success = delete_comparison(name)
     if success:
