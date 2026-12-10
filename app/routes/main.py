@@ -1,7 +1,7 @@
 """Main routes for the dashboard."""
 from flask import Blueprint, render_template, redirect, url_for
 
-from ..services.comparison_engine import get_comparison_summary, get_routes_comparison
+from ..services.comparison_engine import get_comparison
 from ..services.comparison_manager import get_active_comparison, get_active_db_path
 from ..models.database import get_feed_labels, get_comparison_name
 
@@ -25,13 +25,12 @@ def index():
     label1, label2 = get_feed_labels(db_path)
     comparison_name = get_comparison_name(db_path)
 
-    summary = get_comparison_summary()
-    routes = get_routes_comparison()
+    comparison = get_comparison(db_path)
 
     # Get list of routes for the dropdown
     route_list = []
-    for r in routes:
-        route_info = r.route_2025 or r.route_2024
+    for r in comparison.routes:
+        route_info = r.route_b or r.route_a
         if route_info:
             route_list.append({
                 'route_id': r.route_id,
@@ -40,7 +39,8 @@ def index():
             })
 
     return render_template('index.html',
-                           summary=summary,
+                           summary=comparison.summary,
+                           day_types=comparison.day_types,
                            routes=route_list,
                            label1=label1,
                            label2=label2,

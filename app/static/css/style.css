@@ -89,10 +89,6 @@ h3 {
     margin-top: 1rem;
 }
 
-.trips-stats {
-    grid-template-columns: repeat(3, 1fr);
-}
-
 .stat {
     text-align: center;
     padding: 0.75rem;
@@ -116,6 +112,66 @@ h3 {
 .stat.removed .number { color: #e74c3c; }
 .stat.modified .number { color: #f39c12; }
 .stat.unchanged .number { color: #95a5a6; }
+
+/* Trips per typical day (dashboard card) */
+.trips-table {
+    margin-top: 1rem;
+    font-size: 0.95rem;
+}
+
+.trips-table th,
+.trips-table td {
+    padding: 0.4rem 0.3rem;
+    text-align: right;
+}
+
+.trips-table th {
+    background: none;
+    color: #7f8c8d;
+    font-size: 0.8rem;
+    vertical-align: bottom;
+}
+
+.trips-table th:first-child,
+.trips-table td:first-child {
+    padding-left: 0;
+    text-align: left;
+}
+
+.trips-table th:last-child,
+.trips-table td:last-child {
+    padding-right: 0;
+}
+
+.trips-table tr:hover {
+    background: none;
+}
+
+.basis-note {
+    margin-top: 0.75rem;
+    font-size: 0.8rem;
+    color: #7f8c8d;
+}
+
+.notice {
+    margin-bottom: 1.5rem;
+    padding: 0.75rem 1rem;
+    background: #fef9e7;
+    border-left: 4px solid #f39c12;
+    border-radius: 4px;
+    color: #7d6608;
+}
+
+.muted {
+    color: #95a5a6;
+}
+
+.change-reasons {
+    display: block;
+    margin-top: 0.25rem;
+    font-size: 0.75rem;
+    color: #7f8c8d;
+}
 
 /* Route selector */
 .route-selector-section {
@@ -353,17 +409,6 @@ tr:hover {
 .legend-color.blue { background: #3388ff; }
 .legend-color.green { background: #33cc33; }
 
-.legend-marker {
-    width: 12px;
-    height: 12px;
-    border-radius: 50%;
-}
-
-.legend-marker.green-marker { background: #33cc33; border: 2px solid #228822; }
-.legend-marker.red-marker { background: #ff4444; border: 2px solid #cc2222; }
-.legend-marker.orange-marker { background: #ff9900; border: 2px solid #cc7700; }
-.legend-marker.blue-marker { background: #3388ff; border: 2px solid #2266cc; }
-
 /* Stops list */
 .stops-list {
     display: grid;
@@ -386,23 +431,7 @@ tr:hover {
     font-size: 0.85rem;
 }
 
-/* Stats bar */
-.stats-bar {
-    background: white;
-    padding: 1rem;
-    border-radius: 8px;
-    margin-bottom: 1rem;
-    display: flex;
-    gap: 2rem;
-    flex-wrap: wrap;
-}
-
-.stat-item {
-    display: flex;
-    align-items: center;
-    gap: 0.5rem;
-}
-
+/* Colored dots in map controls */
 .dot {
     width: 12px;
     height: 12px;
@@ -625,6 +654,14 @@ tr:hover {
 .comparison-item.active {
     border-color: #3498db;
     background: #f0f8ff;
+}
+
+.comparison-item.processing {
+    border-style: dashed;
+}
+
+.comparisons-list + .comparisons-list {
+    margin-top: 0.75rem;
 }
 
 .comparison-info h3 {

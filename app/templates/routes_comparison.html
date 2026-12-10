@@ -1,10 +1,15 @@
 {% extends "base.html" %}
+{% import "_macros.html" as macros %}
 
 {% block title %}Routes Comparison - {{ comparison_name }}{% endblock %}
 
 {% block content %}
 <h1>Routes Comparison</h1>
 <p class="subtitle">{{ label1 }} vs {{ label2 }}</p>
+
+{% if trip_basis == 'raw' %}
+{{ macros.raw_trips_notice() }}
+{% endif %}
 
 <div class="filters">
     <label for="status-filter">Filter by status:</label>
@@ -18,6 +23,15 @@
 
     <label for="search-filter">Search:</label>
     <input type="text" id="search-filter" placeholder="Search route name...">
+
+    {% if day_types|length > 1 %}
+    <label for="day-filter">Trips on a typical:</label>
+    <select id="day-filter">
+        {% for day in day_types %}
+        <option value="{{ day }}">{{ day_labels[day] }}</option>
+        {% endfor %}
+    </select>
+    {% endif %}
 </div>
 
 <div class="table-container">
@@ -37,16 +51,21 @@
         </thead>
         <tbody>
             {% for route in routes %}
-            <tr class="status-{{ route.status }}" data-status="{{ route.status }}">
+            {% set t = route.trips[day_types[0]] %}
+            <tr class="status-{{ route.status }}" data-status="{{ route.status }}"
+                data-trips='{{ route.trips_table(day_types) | tojson }}'>
                 <td>{{ route.route_id }}</td>
-                <td>{{ route.route_2024.display_name if route.route_2024 else '-' }}</td>
-                <td>{{ route.route_2025.display_name if route.route_2025 else '-' }}</td>
-                <td><span class="status-badge {{ route.status }}">{{ route.status }}</span></td>
-                <td>{{ "{:,}".format(route.trips_2024) }}</td>
-                <td>{{ "{:,}".format(route.trips_2025) }}</td>
-                <td class="{% if route.trip_change_pct > 0 %}positive{% elif route.trip_change_pct < 0 %}negative{% endif %}">
-                    {% if route.trip_change_pct > 0 %}+{% endif %}{{ "{:.1f}".format(route.trip_change_pct) }}%
+                <td>{{ route.route_a.display_name if route.route_a else '-' }}</td>
+                <td>{{ route.route_b.display_name if route.route_b else '-' }}</td>
+                <td>
+                    <span class="status-badge {{ route.status }}">{{ route.status }}</span>
+                    {% if route.change_reasons %}
+                    <span class="change-reasons">{{ route.change_reasons | join(', ') }}</span>
+                    {% endif %}
                 </td>
+                <td class="trips-a">{{ "{:,}".format(t.a) }}</td>
+                <td class="trips-b">{{ "{:,}".format(t.b) }}</td>
+                <td class="trips-change">{{ macros.trip_change(t) }}</td>
                 <td>
                     {% if route.stops_added|length > 0 or route.stops_removed|length > 0 %}
                     <span class="added">+{{ route.stops_added|length }}</span> /
@@ -70,6 +89,7 @@
 document.addEventListener('DOMContentLoaded', function() {
     const statusFilter = document.getElementById('status-filter');
     const searchFilter = document.getElementById('search-filter');
+    const dayFilter = document.getElementById('day-filter');
     const tableRows = document.querySelectorAll('#routes-table tbody tr');
 
     function filterTable() {
@@ -87,8 +107,21 @@ document.addEventListener('DOMContentLoaded', function() {
         });
     }
 
+    // Show trips for the chosen day type (weekday, Saturday or Sunday)
+    function showTrips(day) {
+        tableRows.forEach(row => {
+            const [a, b] = JSON.parse(row.dataset.trips)[day];
+            row.querySelector('.trips-a').textContent = formatNumber(a);
+            row.querySelector('.trips-b').textContent = formatNumber(b);
+            renderTripChange(row.querySelector('.trips-change'), a, b);
+        });
+    }
+
     statusFilter.addEventListener('change', filterTable);
     searchFilter.addEventListener('input', filterTable);
+    if (dayFilter) {
+        dayFilter.addEventListener('change', () => showTrips(dayFilter.value));
+    }
 });
 </script>
 {% endblock %}

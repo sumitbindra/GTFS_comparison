@@ -1,9 +1,10 @@
 """Upload service for GTFS file handling and validation."""
 import os
 import shutil
+import time
 import uuid
 import zipfile
-from typing import List, Tuple, Optional
+from typing import List, Tuple
 
 from werkzeug.datastructures import FileStorage
 
@@ -14,7 +15,6 @@ UPLOAD_FOLDER = os.path.join(BASE_DIR, 'uploads')
 
 # Required GTFS files
 REQUIRED_GTFS_FILES = ['routes.txt', 'stops.txt', 'trips.txt', 'stop_times.txt']
-OPTIONAL_GTFS_FILES = ['shapes.txt', 'agency.txt', 'calendar.txt', 'calendar_dates.txt']
 
 
 def generate_session_id() -> str:
@@ -46,61 +46,28 @@ def save_uploaded_file(file: FileStorage, session_id: str, filename: str) -> str
     return file_path
 
 
-def validate_gtfs_zip(file_path: str) -> Tuple[bool, List[str], List[str]]:
-    """Validate that a zip file contains required GTFS files.
+def validate_gtfs_zip(file_path: str) -> Tuple[bool, List[str]]:
+    """Check that a zip file contains the required GTFS files.
 
     Returns:
-        Tuple of (is_valid, missing_files, found_files)
+        Tuple of (is_valid, missing_files)
     """
     if not os.path.exists(file_path):
-        return False, ['File not found'], []
+        return False, ['File not found']
 
     if not zipfile.is_zipfile(file_path):
-        return False, ['Not a valid ZIP file'], []
+        return False, ['Not a valid ZIP file']
 
     try:
         with zipfile.ZipFile(file_path, 'r') as zf:
             file_list = zf.namelist()
-
-            # Check for required files
-            found_files = []
-            missing_files = []
-
-            for required in REQUIRED_GTFS_FILES:
-                if required in file_list:
-                    found_files.append(required)
-                else:
-                    missing_files.append(required)
-
-            # Add optional files that exist
-            for optional in OPTIONAL_GTFS_FILES:
-                if optional in file_list:
-                    found_files.append(optional)
-
-            is_valid = len(missing_files) == 0
-            return is_valid, missing_files, found_files
-
     except zipfile.BadZipFile:
-        return False, ['Corrupted ZIP file'], []
+        return False, ['Corrupted ZIP file']
     except Exception as e:
-        return False, [str(e)], []
+        return False, [str(e)]
 
-
-def get_session_files(session_id: str) -> dict:
-    """Get information about files in a session folder."""
-    folder = get_session_folder(session_id)
-    if not os.path.exists(folder):
-        return {}
-
-    files = {}
-    for filename in os.listdir(folder):
-        file_path = os.path.join(folder, filename)
-        if os.path.isfile(file_path):
-            files[filename] = {
-                'path': file_path,
-                'size': os.path.getsize(file_path)
-            }
-    return files
+    missing_files = [name for name in REQUIRED_GTFS_FILES if name not in file_list]
+    return not missing_files, missing_files
 
 
 def cleanup_session(session_id: str) -> bool:
@@ -112,13 +79,11 @@ def cleanup_session(session_id: str) -> bool:
     return False
 
 
-def cleanup_old_sessions(max_age_hours: int = 24) -> int:
-    """Clean up session folders older than max_age_hours.
+def cleanup_old_sessions(max_age_hours: int = 24, skip=()) -> int:
+    """Clean up session folders older than max_age_hours, except those in skip.
 
     Returns the number of cleaned up sessions.
     """
-    import time
-
     if not os.path.exists(UPLOAD_FOLDER):
         return 0
 
@@ -128,19 +93,10 @@ def cleanup_old_sessions(max_age_hours: int = 24) -> int:
 
     for session_id in os.listdir(UPLOAD_FOLDER):
         folder = os.path.join(UPLOAD_FOLDER, session_id)
-        if os.path.isdir(folder):
+        if session_id not in skip and os.path.isdir(folder):
             folder_mtime = os.path.getmtime(folder)
             if current_time - folder_mtime > max_age_seconds:
                 shutil.rmtree(folder)
                 cleaned += 1
 
     return cleaned
-
-
-def get_file_path(session_id: str, filename: str) -> Optional[str]:
-    """Get the full path to a file in a session folder."""
-    folder = get_session_folder(session_id)
-    file_path = os.path.join(folder, filename)
-    if os.path.exists(file_path):
-        return file_path
-    return None
